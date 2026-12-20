@@ -1,0 +1,1314 @@
+'use client';
+
+import { useEffect, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import {
+  Bookmark,
+  Clock,
+  Edit3,
+  Pause,
+  Play,
+  Plus,
+  Repeat,
+  RotateCcw,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { apiRequest } from '@/lib/api-client';
+import {
+  ALL_WEEKDAYS,
+  TIMEZONE_OPTIONS,
+  WEEKDAY_LABELS,
+  evaluateQuietHoursWindow,
+  formatIntervalLabel,
+  formatTime12h,
+  getShortTimezoneTag,
+} from '@/lib/spintax';
+import type {
+  AutopostTask,
+  DispatchMode,
+  MediaType,
+  PostButton,
+  PostTemplate,
+  SourceType,
+  TargetGroup,
+  TgAccountPublic,
+  UserProfile,
+  WeekdayKey,
+} from '@/lib/types';
+import { ObsidianCard, ScrollReveal, StatusPulseDot } from './ObsidianMotion';
+import PostPreviewCard from './PostPreviewCard';
+
+interface TasksSectionProps {
+  token: string;
+  user: UserProfile;
+  accounts: TgAccountPublic[];
+  tasks: AutopostTask[];
+  templates: PostTemplate[];
+  openCreateModal: boolean;
+  prefillTemplate: PostTemplate | null;
+  onCloseCreateModal: () => void;
+  onOpenCreateModal: () => void;
+  onClearPrefillTemplate: () => void;
+  onRefresh: () => Promise<void>;
+}
+
+const INTERVAL_OPTIONS = [
+  { minutes: 5, label: '5m' },
+  { minutes: 15, label: '15m' },
+  { minutes: 30, label: '30m' },
+  { minutes: 60, label: '1h' },
+  { minutes: 360, label: '6h' },
+  { minutes: 1440, label: '24h' },
+];
+
+export default function TasksSection({
+  token,
+  user,
+  accounts,
+  tasks,
+  templates,
+  openCreateModal,
+  prefillTemplate,
+  onCloseCreateModal,
+  onOpenCreateModal,
+  onClearPrefillTemplate,
+  onRefresh,
+}: TasksSectionProps) {
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  const [accountId, setAccountId] = useState(accounts[0]?.id || '');
+  const [templateId, setTemplateId] = useState<string>('');
+  const [name, setName] = useState('');
+  const [sourceType, setSourceType] = useState<SourceType>('channel');
+  const [sourceRef, setSourceRef] = useState('@my_source_channel');
+  const [sourceMessageId, setSourceMessageId] = useState('');
+  const [mode, setMode] = useState<DispatchMode>('copy');
+  const [messageTemplate, setMessageTemplate] = useState(
+    '{Hi|Hello|Hey} everyone! Check out today’s {latest|fresh|new} update right here.'
+  );
+  const [mediaType, setMediaType] = useState<MediaType>('none');
+  const [mediaUrl, setMediaUrl] = useState('');
+  const [buttons, setButtons] = useState<PostButton[]>([]);
+  const [btnLabel, setBtnLabel] = useState('');
+  const [btnUrl, setBtnUrl] = useState('');
+
+  const [spintaxEnabled, setSpintaxEnabled] = useState(true);
+  const [intervalMinutes, setIntervalMinutes] = useState(
+    Math.max(15, user.plan?.min_interval_minutes ?? 15)
+  );
+  const [antiBanMinSec, setAntiBanMinSec] = useState(3);
+  const [antiBanMaxSec, setAntiBanMaxSec] = useState(12);
+
+  // Smart Quiet Hours & Active Days
+  const [quietHoursEnabled, setQuietHoursEnabled] = useState(true);
+  const [activeStartTime, setActiveStartTime] = useState('09:00');
+  const [activeEndTime, setActiveEndTime] = useState('23:30');
+  const [scheduleTimezone, setScheduleTimezone] = useState('Asia/Dhaka');
+  const [activeDays, setActiveDays] = useState<WeekdayKey[]>([...ALL_WEEKDAYS]);
+
+  const [floodWaitPause, setFloodWaitPause] = useState(true);
+  const [sandboxMode, setSandboxMode] = useState(true);
+  const [groupChatId, setGroupChatId] = useState('');
+  const [groupTitle, setGroupTitle] = useState('');
+  const [groups, setGroups] = useState<Array<{ chatId: string; title: string }>>([
+    { chatId: '-1001928374650', title: 'Community Deals Group' },
+  ]);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [runningId, setRunningId] = useState<string | null>(null);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [retryingGroupId, setRetryingGroupId] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+
+  const selectedAccountId = accountId || accounts[0]?.id || '';
+  const minAllowedInterval = user.role === 'admin' ? 5 : user.plan?.min_interval_minutes ?? 15;
+  const maxGroups = user.plan?.max_groups_per_task ?? 5;
+
+  useEffect(() => {
+    if (prefillTemplate && openCreateModal) {
+      setEditingTaskId(null);
+      setTemplateId(prefillTemplate.id);
+      setName(`${prefillTemplate.name} Campaign`);
+      setMessageTemplate(prefillTemplate.body_template);
+      setMediaType(prefillTemplate.media_type);
+      setMediaUrl(prefillTemplate.media_url);
+      setButtons(prefillTemplate.buttons);
+      setMode('copy');
+      onClearPrefillTemplate();
+    }
+  }, [prefillTemplate, openCreateModal, onClearPrefillTemplate]);
+
+  function resetDrawerForm() {
+    setEditingTaskId(null);
+    setTemplateId('');
+    setName('');
+    setSourceType('channel');
+    setSourceRef('@my_source_channel');
+    setSourceMessageId('');
+    setMode('copy');
+    setMessageTemplate(
+      '{Hi|Hello|Hey} everyone! Check out today’s {latest|fresh|new} update right here.'
+    );
+    setMediaType('none');
+    setMediaUrl('');
+    setButtons([]);
+    setBtnLabel('');
+    setBtnUrl('');
+    setSpintaxEnabled(true);
+    setIntervalMinutes(Math.max(15, minAllowedInterval));
+    setAntiBanMinSec(3);
+    setAntiBanMaxSec(12);
+    setQuietHoursEnabled(true);
+    setActiveStartTime('09:00');
+    setActiveEndTime('23:30');
+    setScheduleTimezone('Asia/Dhaka');
+    setActiveDays([...ALL_WEEKDAYS]);
+    setFloodWaitPause(true);
+    setSandboxMode(true);
+    setGroups([{ chatId: '-1001928374650', title: 'Community Deals Group' }]);
+  }
+
+  function handleOpenNewDrawer() {
+    resetDrawerForm();
+    onOpenCreateModal();
+  }
+
+  function handleOpenEditDrawer(task: AutopostTask) {
+    setEditingTaskId(task.id);
+    setAccountId(task.account_id);
+    setTemplateId(task.template_id || '');
+    setName(task.name);
+    setSourceType(task.source_type);
+    setSourceRef(task.source_ref);
+    setSourceMessageId(task.source_message_id ? String(task.source_message_id) : '');
+    setMode(task.mode);
+    setMessageTemplate(task.message_template);
+    setMediaType(task.media_type || 'none');
+    setMediaUrl(task.media_url || '');
+    setButtons(task.buttons || []);
+    setSpintaxEnabled(task.spintax_enabled === 1);
+    setIntervalMinutes(task.interval_minutes);
+    setAntiBanMinSec(task.anti_ban_min_sec);
+    setAntiBanMaxSec(task.anti_ban_max_sec);
+    setQuietHoursEnabled(task.quiet_hours_enabled === 1);
+    setActiveStartTime(task.active_start_time || '09:00');
+    setActiveEndTime(task.active_end_time || '23:30');
+    setScheduleTimezone(task.schedule_timezone || 'Asia/Dhaka');
+    setActiveDays(task.active_days?.length ? task.active_days : [...ALL_WEEKDAYS]);
+    setFloodWaitPause(task.flood_wait_pause === 1);
+    setSandboxMode(task.sandbox_mode === 1);
+    setGroups(task.groups.map((g) => ({ chatId: g.chat_id, title: g.title })));
+    onOpenCreateModal();
+  }
+
+  function handleApplyTemplateSelect(tplId: string) {
+    setTemplateId(tplId);
+    const tpl = templates.find((t) => t.id === tplId);
+    if (!tpl) return;
+    setMessageTemplate(tpl.body_template);
+    setMediaType(tpl.media_type);
+    setMediaUrl(tpl.media_url);
+    setButtons(tpl.buttons);
+    if (!name.trim()) {
+      setName(`${tpl.name} Schedule`);
+    }
+  }
+
+  function toggleWeekday(day: WeekdayKey) {
+    setActiveDays((prev) => {
+      if (prev.includes(day)) {
+        return prev.length > 1 ? prev.filter((d) => d !== day) : prev;
+      }
+      return [...prev, day];
+    });
+  }
+
+  function handleAddGroup() {
+    const cleanId = groupChatId.trim();
+    if (!cleanId) return;
+    if (groups.length >= maxGroups) {
+      setFeedback({
+        type: 'err',
+        text: `Your plan allows up to ${maxGroups} destination groups per task.`,
+      });
+      return;
+    }
+    const cleanTitle = groupTitle.trim() || cleanId;
+    setGroups((prev) => [...prev, { chatId: cleanId, title: cleanTitle }]);
+    setGroupChatId('');
+    setGroupTitle('');
+  }
+
+  function handleAddButton() {
+    const label = btnLabel.trim();
+    const url = btnUrl.trim();
+    if (!label || !url) return;
+    if (!url.startsWith('https://') && !url.startsWith('http://')) {
+      setFeedback({ type: 'err', text: 'Button link must start with https:// or http://' });
+      return;
+    }
+    if (buttons.length >= 6) return;
+    setButtons((prev) => [...prev, { label, url }]);
+    setBtnLabel('');
+    setBtnUrl('');
+  }
+
+  async function handleSaveTask(e: React.FormEvent) {
+    e.preventDefault();
+    setFeedback(null);
+    if (!selectedAccountId) {
+      setFeedback({ type: 'err', text: 'Connect a Telegram account slot first.' });
+      return;
+    }
+    if (groups.length === 0) {
+      setFeedback({ type: 'err', text: 'Add at least one destination Telegram group.' });
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const payload = {
+        accountId: selectedAccountId,
+        templateId: templateId || null,
+        name,
+        sourceType,
+        sourceRef: sourceType === 'saved_messages' ? 'me' : sourceRef,
+        sourceMessageId: sourceMessageId.trim() ? Number(sourceMessageId.trim()) : null,
+        mode,
+        messageTemplate,
+        mediaType,
+        mediaUrl: mediaType === 'none' ? '' : mediaUrl,
+        buttons,
+        spintaxEnabled,
+        intervalMinutes,
+        antiBanMinSec,
+        antiBanMaxSec,
+        quietHoursEnabled,
+        activeStartTime,
+        activeEndTime,
+        scheduleTimezone,
+        activeDays,
+        floodWaitPause,
+        sandboxMode,
+        groups,
+      };
+
+      if (editingTaskId) {
+        await apiRequest(`/api/tasks/${editingTaskId}`, token, {
+          method: 'PATCH',
+          body: JSON.stringify(payload),
+        });
+        setFeedback({ type: 'ok', text: `Updated schedule "${name}".` });
+      } else {
+        await apiRequest('/api/tasks', token, {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        setFeedback({ type: 'ok', text: `Auto-post task "${name}" scheduled and active.` });
+      }
+      resetDrawerForm();
+      onCloseCreateModal();
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to save auto-post task.',
+      });
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function handleToggle(task: AutopostTask) {
+    setTogglingId(task.id);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ status: string }>(`/api/tasks/${task.id}/toggle`, token, {
+        method: 'POST',
+      });
+      setFeedback({
+        type: 'ok',
+        text: `${task.name} is now ${res.status === 'active' ? 'active' : 'paused'}.`,
+      });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update task state.',
+      });
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  async function handleRunNow(task: AutopostTask) {
+    setRunningId(task.id);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{
+        outcome: {
+          sent: number;
+          failed: number;
+          floodWaitTriggered: boolean;
+          autoPausedGroups: number;
+        };
+      }>(`/api/tasks/${task.id}/run`, token, { method: 'POST' });
+      const { sent, failed, floodWaitTriggered, autoPausedGroups } = res.outcome;
+      setFeedback({
+        type: failed > 0 || floodWaitTriggered ? 'err' : 'ok',
+        text:
+          autoPausedGroups > 0
+            ? `${task.name}: ${sent} delivered, ${failed} failed (${autoPausedGroups} target group auto-paused for protection).`
+            : floodWaitTriggered
+              ? `${task.name} paused due to Slow Mode / Flood-Wait (${sent} delivered).`
+              : `${task.name} dispatched: ${sent} delivered, ${failed} failed.`,
+      });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to dispatch task.',
+      });
+    } finally {
+      setRunningId(null);
+    }
+  }
+
+  async function handleRetryGroup(task: AutopostTask, group: TargetGroup) {
+    setRetryingGroupId(group.id);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ outcome: { sent: number; failed: number } }>(
+        `/api/tasks/${task.id}/groups/${group.id}/retry`,
+        token,
+        { method: 'POST' }
+      );
+      setFeedback({
+        type: res.outcome.sent > 0 ? 'ok' : 'err',
+        text:
+          res.outcome.sent > 0
+            ? `Re-enabled "${group.title}" and delivered a fresh test post — group is Healthy.`
+            : `Retry to "${group.title}" failed again. Review the recovery tip below.`,
+      });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to retry target group.',
+      });
+    } finally {
+      setRetryingGroupId(null);
+    }
+  }
+
+  async function handleDelete(task: AutopostTask) {
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/tasks/${task.id}`, token, { method: 'DELETE' });
+      setFeedback({ type: 'ok', text: `Deleted task "${task.name}".` });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to delete task.',
+      });
+    }
+  }
+
+  const quietSummary = quietHoursEnabled
+    ? `Active ${formatTime12h(activeStartTime)} – ${formatTime12h(activeEndTime)} ${getShortTimezoneTag(scheduleTimezone)} · ${activeDays.length === 7 ? 'Every day' : activeDays.map((d) => WEEKDAY_LABELS[d]).join(', ')}`
+    : '24/7 continuous posting (Quiet Hours off)';
+
+  return (
+    <div className="space-y-5">
+      {/* Header Toolbar */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold text-white">Auto-Post Schedules</h2>
+          <p className="text-xs text-slate-400 tabular-nums mt-0.5">
+            {tasks.length} of {user.plan?.max_tasks ?? 2} tasks configured on{' '}
+            {user.plan?.name ?? 'Starter Free'}
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleOpenNewDrawer}
+          className="px-4 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 active:scale-[0.98] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-transform whitespace-nowrap shrink-0"
+        >
+          <Plus className="w-4 h-4" />
+          Create Auto-Post Task
+        </button>
+      </div>
+
+      {feedback && (
+        <div
+          role="status"
+          className={`p-3.5 rounded-xl border text-xs font-medium ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+              : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+          }`}
+        >
+          {feedback.text}
+        </div>
+      )}
+
+      {/* Task List */}
+      {tasks.length === 0 ? (
+        <ObsidianCard accent="indigo" className="p-10 text-center space-y-3">
+          <p className="text-sm font-semibold text-white">No auto-post tasks configured</p>
+          <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+            Set up Smart Quiet Hours, preview randomized Spintax posts live, attach saved templates,
+            and monitor every destination group’s delivery health automatically.
+          </p>
+          <button
+            type="button"
+            onClick={handleOpenNewDrawer}
+            className="mt-1 px-4 py-2.5 min-h-[44px] rounded-xl bg-indigo-600 hover:bg-indigo-500 active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center gap-2 transition-transform"
+          >
+            <Plus className="w-4 h-4" />
+            Create First Task
+          </button>
+        </ObsidianCard>
+      ) : (
+        <div className="grid grid-cols-1 gap-4">
+          {tasks.map((task, idx) => {
+            const windowText =
+              task.quiet_hours_enabled === 1
+                ? `${formatTime12h(task.active_start_time)} – ${formatTime12h(task.active_end_time)} ${getShortTimezoneTag(task.schedule_timezone)}`
+                : '24/7 Active';
+
+            const quietCheck =
+              task.status === 'active'
+                ? evaluateQuietHoursWindow({
+                    enabled: task.quiet_hours_enabled === 1,
+                    startTime: task.active_start_time || '09:00',
+                    endTime: task.active_end_time || '23:30',
+                    timezone: task.schedule_timezone || 'Asia/Dhaka',
+                    activeDays: task.active_days || ALL_WEEKDAYS,
+                  })
+                : { allowed: true, reason: '' };
+
+            const inQuietHoursNow = task.status === 'active' && !quietCheck.allowed;
+
+            return (
+              <ScrollReveal key={task.id} delayMs={Math.min(idx * 45, 180)}>
+                <ObsidianCard
+                  accent={
+                    task.status === 'flood_wait'
+                      ? 'amber'
+                      : inQuietHoursNow
+                        ? 'cyan'
+                        : task.status === 'active'
+                          ? 'emerald'
+                          : 'indigo'
+                  }
+                  hoverable
+                  className="p-5 sm:p-6 space-y-4"
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+                    <div className="flex items-start gap-3 min-w-0">
+                      <span className="h-10 w-10 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-cyan-300 flex items-center justify-center shrink-0 mt-0.5">
+                        <Repeat className="w-4 h-4" />
+                      </span>
+                      <div className="min-w-0 space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <h3 className="text-base font-semibold text-white">{task.name}</h3>
+                          <StatusPulseDot
+                            variant={
+                              task.status === 'flood_wait'
+                                ? 'warning'
+                                : inQuietHoursNow
+                                  ? 'quiet'
+                                  : task.status === 'active'
+                                    ? 'active'
+                                    : 'paused'
+                            }
+                            label={
+                              task.status === 'flood_wait'
+                                ? 'Flood-Wait Paused'
+                                : inQuietHoursNow
+                                  ? 'Quiet Hours'
+                                  : task.status === 'active'
+                                    ? 'Active'
+                                    : 'Paused'
+                            }
+                          />
+                        </div>
+
+                        <p className="text-xs text-slate-400 tabular-nums leading-relaxed">
+                          {task.account_label} · Source:{' '}
+                          <span className="font-mono text-slate-200">
+                            {task.source_type === 'saved_messages'
+                              ? 'Saved Messages'
+                              : task.source_ref}
+                          </span>{' '}
+                          · {task.mode === 'forward' ? 'Forward' : 'Copy'} · Every{' '}
+                          {formatIntervalLabel(task.interval_minutes)} · Anti-Ban{' '}
+                          {task.anti_ban_min_sec}–{task.anti_ban_max_sec}s
+                          {task.sandbox_mode === 1 ? ' · Safe Dry-Run' : ''}
+                        </p>
+
+                        <p className="text-xs text-slate-400 flex flex-wrap items-center gap-1.5 tabular-nums">
+                          <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                          <span>Window: {windowText}</span>
+                          <span>·</span>
+                          <span>
+                            {task.active_days?.length === 7
+                              ? 'Mon–Sun'
+                              : (task.active_days || []).map((d) => WEEKDAY_LABELS[d]).join(', ')}
+                          </span>
+                          <span>·</span>
+                          <span className="font-mono text-slate-300">
+                            {task.total_sent} sent · {task.total_failed} failed
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    {/* Task Actions */}
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={() => handleRunNow(task)}
+                        disabled={runningId === task.id}
+                        aria-label={`Run ${task.name} now`}
+                        className="px-3.5 py-2 min-h-[40px] rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 active:scale-[0.98] text-white text-xs font-semibold flex items-center gap-1.5 transition-transform whitespace-nowrap"
+                      >
+                        <Send className="w-3.5 h-3.5" />
+                        {runningId === task.id ? 'Sending...' : 'Run Now'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleOpenEditDrawer(task)}
+                        aria-label={`Edit ${task.name}`}
+                        className="px-3 py-2 min-h-[40px] rounded-xl border border-[#242838] bg-[#07080C] hover:bg-white/5 active:scale-[0.98] text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        <Edit3 className="w-3.5 h-3.5" />
+                        Edit
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggle(task)}
+                        disabled={togglingId === task.id}
+                        aria-label={`${task.status === 'active' ? 'Pause' : 'Resume'} ${task.name}`}
+                        className="px-3 py-2 min-h-[40px] rounded-xl border border-[#242838] bg-[#07080C] hover:bg-white/5 active:scale-[0.98] text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                      >
+                        {task.status === 'active' ? (
+                          <>
+                            <Pause className="w-3.5 h-3.5" />
+                            Pause
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3.5 h-3.5" />
+                            Resume
+                          </>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(task)}
+                        aria-label={`Delete ${task.name}`}
+                        className="p-2 min-h-[40px] min-w-[40px] rounded-xl border border-[#242838] bg-[#07080C] hover:border-rose-500/40 hover:bg-rose-500/10 text-slate-400 hover:text-rose-300 flex items-center justify-center transition-colors active:scale-[0.98]"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Target Group Health & Auto-Pause Section */}
+                  <div className="pt-3.5 border-t border-[#1F2230] space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="font-semibold text-slate-200">
+                        Destination Group Health ({task.groups.length})
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        Auto-pauses failing targets after consecutive errors
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {task.groups.map((grp) => {
+                        const health = grp.health_status || 'healthy';
+                        const isAutoPaused = grp.auto_paused === 1 || grp.is_active === 0;
+                        const needsAction = health !== 'healthy' || isAutoPaused;
+
+                        return (
+                          <div
+                            key={grp.id}
+                            className="relative overflow-hidden rounded-xl bg-[#07080C] border border-[#1F2230] px-3.5 py-3 space-y-2"
+                          >
+                            <div
+                              aria-hidden="true"
+                              className={`pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r ${
+                                health === 'healthy' && !isAutoPaused
+                                  ? 'from-emerald-400/60 via-cyan-400/40 to-transparent'
+                                  : health === 'slow_mode'
+                                    ? 'from-amber-400/70 via-orange-400/40 to-transparent'
+                                    : 'from-rose-400/70 via-amber-400/30 to-transparent'
+                              }`}
+                            />
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="text-xs font-semibold text-white truncate">
+                                  {grp.title}
+                                </p>
+                                <p className="font-mono text-[11px] text-slate-500 truncate">
+                                  {grp.chat_id}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                {health === 'healthy' && !isAutoPaused && (
+                                  <StatusPulseDot variant="active" label="Healthy" />
+                                )}
+                                {health === 'slow_mode' && (
+                                  <StatusPulseDot
+                                    variant="warning"
+                                    label={isAutoPaused ? 'Slow · Paused' : 'Slow Mode'}
+                                  />
+                                )}
+                                {health === 'muted_failed' && (
+                                  <StatusPulseDot
+                                    variant="danger"
+                                    label={isAutoPaused ? 'Muted · Paused' : 'Muted/Failed'}
+                                  />
+                                )}
+
+                                {needsAction && (
+                                  <button
+                                    type="button"
+                                    disabled={retryingGroupId === grp.id}
+                                    onClick={() => handleRetryGroup(task, grp)}
+                                    className="px-2.5 py-1 min-h-[32px] rounded-lg bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 active:scale-[0.97] text-white text-[11px] font-semibold inline-flex items-center gap-1 whitespace-nowrap"
+                                  >
+                                    <RotateCcw
+                                      className={`w-3 h-3 ${
+                                        retryingGroupId === grp.id ? 'animate-spin' : ''
+                                      }`}
+                                    />
+                                    {retryingGroupId === grp.id ? 'Retrying...' : 'Retry'}
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {grp.last_error_tip && (
+                              <p className="text-[11px] text-slate-300 bg-[#0E0F14] border border-[#1F2230] rounded-lg px-2.5 py-1.5 leading-relaxed">
+                                Tip: {grp.last_error_tip}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </ObsidianCard>
+              </ScrollReveal>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Animated Slide-Over Create / Edit Auto-Post Task Drawer */}
+      <AnimatePresence>
+        {openCreateModal && (
+          <div
+            className="fixed inset-0 z-50 flex justify-end"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="task-drawer-heading"
+          >
+            <motion.button
+              type="button"
+              aria-label="Close task drawer"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.16 }}
+              onClick={onCloseCreateModal}
+              className="fixed inset-0 bg-black/75 backdrop-blur-[2px]"
+            />
+
+            <motion.div
+              initial={{ x: '100%' }}
+              animate={{ x: 0 }}
+              exit={{ x: '100%' }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+              className="relative z-10 w-full max-w-4xl h-full bg-[#0A0B10] border-l border-[#1F2230] flex flex-col overflow-hidden"
+            >
+              <div className="px-5 py-4 border-b border-[#1F2230] flex items-center justify-between gap-4 bg-[#07080C]">
+                <div>
+                  <h2 id="task-drawer-heading" className="text-base font-bold text-white">
+                    {editingTaskId ? 'Edit Auto-Post Task' : 'Create Auto-Post Task'}
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Configure Quiet Hours, saved templates, live Spintax preview, and target groups
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={onCloseCreateModal}
+                  aria-label="Close drawer"
+                  className="p-2 min-h-[40px] min-w-[40px] rounded-xl text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <form
+                onSubmit={handleSaveTask}
+                className="flex-1 overflow-y-auto p-5 grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
+              >
+                {/* Left Column: Task Controls */}
+                <div className="lg:col-span-7 space-y-5">
+                  {/* 1-Click Saved Template Loader */}
+                  {templates.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-indigo-500/10 border border-indigo-400/30 space-y-1.5">
+                      <label
+                        htmlFor="drawer-template-picker"
+                        className="flex items-center gap-1.5 text-xs font-semibold text-indigo-200"
+                      >
+                        <Bookmark className="w-3.5 h-3.5 text-cyan-300" />
+                        Load from Saved Templates (1-Click)
+                      </label>
+                      <select
+                        id="drawer-template-picker"
+                        value={templateId}
+                        onChange={(e) => handleApplyTemplateSelect(e.target.value)}
+                        className="w-full h-10 px-3 text-xs bg-[#07080C] border border-[#242838] text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="">Write custom post message...</option>
+                        {templates.map((tpl) => (
+                          <option key={tpl.id} value={tpl.id}>
+                            {tpl.name} ({tpl.buttons.length} button
+                            {tpl.buttons.length === 1 ? '' : 's'})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <label htmlFor="task-name" className="block text-xs font-semibold text-slate-300">
+                        Task Name
+                      </label>
+                      <input
+                        id="task-name"
+                        type="text"
+                        required
+                        value={name}
+                        onChange={(e) => setName(e.target.value)}
+                        placeholder="Daily Offers Broadcast"
+                        className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="task-account"
+                        className="block text-xs font-semibold text-slate-300"
+                      >
+                        Connected Account Slot
+                      </label>
+                      <select
+                        id="task-account"
+                        required
+                        value={selectedAccountId}
+                        onChange={(e) => setAccountId(e.target.value)}
+                        className="w-full h-11 px-3 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        {accounts.length === 0 ? (
+                          <option value="">No accounts connected yet</option>
+                        ) : (
+                          accounts.map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {acc.label} ({acc.account_type === 'bot' ? 'Bot' : 'Personal'})
+                            </option>
+                          ))
+                        )}
+                      </select>
+                    </div>
+                  </div>
+
+                  {/* Source */}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="task-source-type"
+                        className="block text-xs font-semibold text-slate-300"
+                      >
+                        Source Type
+                      </label>
+                      <select
+                        id="task-source-type"
+                        value={sourceType}
+                        onChange={(e) => setSourceType(e.target.value as SourceType)}
+                        className="w-full h-11 px-3 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      >
+                        <option value="channel">Channel</option>
+                        <option value="bot">Bot Chat</option>
+                        <option value="saved_messages">Saved Messages</option>
+                      </select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="task-source-ref"
+                        className="block text-xs font-semibold text-slate-300"
+                      >
+                        Source Chat / Channel
+                      </label>
+                      <input
+                        id="task-source-ref"
+                        type="text"
+                        required={sourceType !== 'saved_messages'}
+                        disabled={sourceType === 'saved_messages'}
+                        value={sourceType === 'saved_messages' ? 'Saved Messages (me)' : sourceRef}
+                        onChange={(e) => setSourceRef(e.target.value)}
+                        placeholder="@source_channel"
+                        className="w-full h-11 px-3 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white disabled:opacity-50"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="task-msg-id"
+                        className="block text-xs font-semibold text-slate-300"
+                      >
+                        Message ID (opt)
+                      </label>
+                      <input
+                        id="task-msg-id"
+                        type="number"
+                        min={1}
+                        value={sourceMessageId}
+                        onChange={(e) => setSourceMessageId(e.target.value)}
+                        placeholder="142"
+                        className="w-full h-11 px-3 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Delivery Mode & Posting Interval */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-semibold text-slate-300">
+                        Delivery Mode
+                      </span>
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-[#07080C] border border-[#1F2230] rounded-xl">
+                        <button
+                          type="button"
+                          onClick={() => setMode('copy')}
+                          className={`py-2 px-2 min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+                            mode === 'copy'
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Copy (Clean)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setMode('forward')}
+                          className={`py-2 px-2 min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
+                            mode === 'forward'
+                              ? 'bg-indigo-600 text-white'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Forward (Tag)
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <span className="block text-xs font-semibold text-slate-300">
+                        Posting Interval
+                      </span>
+                      <div className="grid grid-cols-6 gap-1 p-1 bg-[#07080C] border border-[#1F2230] rounded-xl">
+                        {INTERVAL_OPTIONS.map((opt) => {
+                          const locked = opt.minutes < minAllowedInterval;
+                          return (
+                            <button
+                              key={opt.minutes}
+                              type="button"
+                              disabled={locked}
+                              onClick={() => setIntervalMinutes(opt.minutes)}
+                              className={`py-2 min-h-[40px] rounded-lg text-xs font-semibold tabular-nums transition-colors ${
+                                intervalMinutes === opt.minutes
+                                  ? 'bg-indigo-600 text-white'
+                                  : locked
+                                    ? 'text-slate-600 cursor-not-allowed'
+                                    : 'text-slate-300 hover:bg-white/5'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Smart Quiet Hours & Schedule Window */}
+                  <div className="p-4 rounded-xl border border-[#1F2230] bg-[#07080C] space-y-3.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-cyan-400" />
+                        <span className="text-xs font-bold text-white">
+                          Smart Quiet Hours & Active Days
+                        </span>
+                      </div>
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={quietHoursEnabled}
+                          onChange={(e) => setQuietHoursEnabled(e.target.checked)}
+                          className="h-4 w-4 rounded border-[#2A3044] bg-[#0E0F14] text-indigo-500"
+                        />
+                        <span>Enabled</span>
+                      </label>
+                    </div>
+
+                    {quietHoursEnabled && (
+                      <>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                          <label className="space-y-1 text-xs">
+                            <span className="font-semibold text-slate-400">Start Time</span>
+                            <input
+                              type="time"
+                              value={activeStartTime}
+                              onChange={(e) => setActiveStartTime(e.target.value)}
+                              className="w-full h-10 px-2.5 bg-[#0E0F14] text-white font-mono border border-[#242838] rounded-xl"
+                            />
+                          </label>
+                          <label className="space-y-1 text-xs">
+                            <span className="font-semibold text-slate-400">End Time</span>
+                            <input
+                              type="time"
+                              value={activeEndTime}
+                              onChange={(e) => setActiveEndTime(e.target.value)}
+                              className="w-full h-10 px-2.5 bg-[#0E0F14] text-white font-mono border border-[#242838] rounded-xl"
+                            />
+                          </label>
+                          <label className="col-span-2 sm:col-span-1 space-y-1 text-xs">
+                            <span className="font-semibold text-slate-400">Timezone</span>
+                            <select
+                              value={scheduleTimezone}
+                              onChange={(e) => setScheduleTimezone(e.target.value)}
+                              className="w-full h-10 px-2 bg-[#0E0F14] text-white border border-[#242838] rounded-xl text-xs"
+                            >
+                              {TIMEZONE_OPTIONS.map((tz) => (
+                                <option key={tz.value} value={tz.value}>
+                                  {tz.label}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <span className="block text-[11px] font-semibold text-slate-400">
+                            Active Days of Week
+                          </span>
+                          <div className="grid grid-cols-7 gap-1">
+                            {ALL_WEEKDAYS.map((day) => {
+                              const selected = activeDays.includes(day);
+                              return (
+                                <button
+                                  key={day}
+                                  type="button"
+                                  onClick={() => toggleWeekday(day)}
+                                  className={`h-9 rounded-lg text-xs font-semibold transition-colors ${
+                                    selected
+                                      ? 'bg-indigo-600 text-white'
+                                      : 'bg-[#0E0F14] border border-[#242838] text-slate-400 hover:text-white'
+                                  }`}
+                                >
+                                  {WEEKDAY_LABELS[day]}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Message, Media & Inline Buttons */}
+                  <div className="space-y-3">
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="task-template"
+                        className="block text-xs font-semibold text-slate-300"
+                      >
+                        Message / Caption with Spintax
+                      </label>
+                      <textarea
+                        id="task-template"
+                        rows={3}
+                        value={messageTemplate}
+                        onChange={(e) => setMessageTemplate(e.target.value)}
+                        placeholder="{Hi|Hello|Hey} team! Check out today's {latest|fresh} update."
+                        className="w-full p-3 text-sm font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="task-media-type"
+                          className="block text-xs font-semibold text-slate-300"
+                        >
+                          Media Format
+                        </label>
+                        <select
+                          id="task-media-type"
+                          value={mediaType}
+                          onChange={(e) => setMediaType(e.target.value as MediaType)}
+                          className="w-full h-10 px-2.5 text-xs bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                        >
+                          <option value="none">Text Only</option>
+                          <option value="photo">Photo</option>
+                          <option value="video">Video</option>
+                          <option value="document">Document</option>
+                        </select>
+                      </div>
+                      <div className="sm:col-span-2 space-y-1">
+                        <label
+                          htmlFor="task-media-url"
+                          className="block text-xs font-semibold text-slate-300"
+                        >
+                          Media URL (optional)
+                        </label>
+                        <input
+                          id="task-media-url"
+                          type="url"
+                          disabled={mediaType === 'none'}
+                          value={mediaUrl}
+                          onChange={(e) => setMediaUrl(e.target.value)}
+                          placeholder="https://cdn.example.com/offer.jpg"
+                          className="w-full h-10 px-3 text-xs font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl disabled:opacity-40"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Inline Buttons */}
+                    <div className="space-y-2">
+                      <span className="block text-xs font-semibold text-slate-300">
+                        Inline Link Buttons ({buttons.length} / 6)
+                      </span>
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                        <input
+                          type="text"
+                          value={btnLabel}
+                          onChange={(e) => setBtnLabel(e.target.value)}
+                          placeholder="Button label"
+                          className="sm:col-span-5 h-9 px-3 text-xs bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                        />
+                        <input
+                          type="url"
+                          value={btnUrl}
+                          onChange={(e) => setBtnUrl(e.target.value)}
+                          placeholder="https://..."
+                          className="sm:col-span-5 h-9 px-3 text-xs font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAddButton}
+                          className="sm:col-span-2 h-9 px-2.5 rounded-xl bg-[#1A1E2B] hover:bg-[#23283A] border border-[#2A3044] text-white text-xs font-semibold"
+                        >
+                          Add
+                        </button>
+                      </div>
+                      {buttons.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {buttons.map((b, i) => (
+                            <div
+                              key={`${b.label}-${i}`}
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#151822] border border-[#242838] text-xs text-slate-200"
+                            >
+                              <span>{b.label}</span>
+                              <button
+                                type="button"
+                                aria-label={`Remove button ${b.label}`}
+                                onClick={() =>
+                                  setButtons((prev) => prev.filter((_, idx) => idx !== i))
+                                }
+                                className="text-slate-400 hover:text-rose-400"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Target Destination Groups */}
+                  <div className="space-y-2">
+                    <span className="block text-xs font-semibold text-slate-300">
+                      Destination Groups ({groups.length} / {maxGroups})
+                    </span>
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                      <input
+                        type="text"
+                        value={groupChatId}
+                        onChange={(e) => setGroupChatId(e.target.value)}
+                        placeholder="@target_group or -100..."
+                        className="sm:col-span-5 h-10 px-3 text-xs font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                      />
+                      <input
+                        type="text"
+                        value={groupTitle}
+                        onChange={(e) => setGroupTitle(e.target.value)}
+                        placeholder="Group display name"
+                        className="sm:col-span-5 h-10 px-3 text-xs bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                      />
+                      <button
+                        type="button"
+                        onClick={handleAddGroup}
+                        className="sm:col-span-2 h-10 px-3 rounded-xl bg-[#1A1E2B] hover:bg-[#23283A] border border-[#2A3044] text-white text-xs font-semibold"
+                      >
+                        Add
+                      </button>
+                    </div>
+
+                    {groups.length > 0 && (
+                      <div className="divide-y divide-[#1F2230] border border-[#1F2230] bg-[#07080C] rounded-xl">
+                        {groups.map((grp, idx) => (
+                          <div
+                            key={`${grp.chatId}-${idx}`}
+                            className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
+                          >
+                            <div className="min-w-0 truncate">
+                              <span className="font-semibold text-slate-200">{grp.title}</span>{' '}
+                              <span className="font-mono text-slate-500">({grp.chatId})</span>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={() => setGroups((prev) => prev.filter((_, i) => i !== idx))}
+                              aria-label={`Remove ${grp.title}`}
+                              className="text-slate-400 hover:text-rose-400 p-1"
+                            >
+                              <X className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Anti-Ban Random Delay & Safety Toggles */}
+                  <div className="grid grid-cols-2 gap-4">
+                    <label className="space-y-1 text-xs">
+                      <span className="font-semibold text-slate-300">Anti-Ban Min Delay (sec)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={180}
+                        value={antiBanMinSec}
+                        onChange={(e) => setAntiBanMinSec(Number(e.target.value))}
+                        className="w-full h-10 px-3 font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs">
+                      <span className="font-semibold text-slate-300">Anti-Ban Max Delay (sec)</span>
+                      <input
+                        type="number"
+                        min={0}
+                        max={300}
+                        value={antiBanMaxSec}
+                        onChange={(e) => setAntiBanMaxSec(Number(e.target.value))}
+                        className="w-full h-10 px-3 font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                      />
+                    </label>
+                  </div>
+
+                  <div className="space-y-2.5 text-xs text-slate-400">
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={spintaxEnabled}
+                        onChange={(e) => setSpintaxEnabled(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-[#2A3044] bg-[#07080C] text-indigo-500"
+                      />
+                      <span>
+                        <strong className="text-slate-200">Enable Spintax Engine</strong> —
+                        randomize {'{Option A|Option B}'} text per group
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={floodWaitPause}
+                        onChange={(e) => setFloodWaitPause(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-[#2A3044] bg-[#07080C] text-indigo-500"
+                      />
+                      <span>
+                        <strong className="text-slate-200">Auto-Pause on Flood-Wait</strong> —
+                        pause schedule cleanly if Telegram requests a cooldown
+                      </span>
+                    </label>
+                    <label className="flex items-start gap-2.5 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={sandboxMode}
+                        onChange={(e) => setSandboxMode(e.target.checked)}
+                        className="mt-0.5 h-4 w-4 rounded border-[#2A3044] bg-[#07080C] text-indigo-500"
+                      />
+                      <span>
+                        <strong className="text-slate-200">Safe Dry-Run Mode</strong> — verify
+                        Spintax, Quiet Hours, and group health safely without public posting
+                      </span>
+                    </label>
+                  </div>
+                </div>
+
+                {/* Right Column: Sticky Live Preview Post Box */}
+                <div className="lg:col-span-5 lg:sticky lg:top-0 space-y-4">
+                  <PostPreviewCard
+                    templateText={messageTemplate}
+                    spintaxEnabled={spintaxEnabled}
+                    mode={mode}
+                    sourceLabel={sourceType === 'saved_messages' ? 'Saved Messages' : sourceRef}
+                    mediaType={mediaType}
+                    mediaUrl={mediaUrl}
+                    buttons={buttons}
+                    scheduleSummary={quietSummary}
+                  />
+
+                  <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-end gap-2.5">
+                    <button
+                      type="button"
+                      onClick={onCloseCreateModal}
+                      className="h-11 px-4 rounded-xl border border-[#242838] text-xs font-semibold text-slate-300 hover:bg-white/5"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={submitting || accounts.length === 0}
+                      className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 active:scale-[0.98] text-white text-xs font-semibold transition-transform"
+                    >
+                      {submitting
+                        ? 'Saving...'
+                        : editingTaskId
+                          ? 'Save Changes'
+                          : 'Activate Auto-Post'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+}

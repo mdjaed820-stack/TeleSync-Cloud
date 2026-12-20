@@ -1,0 +1,6 @@
+{
+  "name": "TeleSync Cloud",
+  "description": "Fast, mobile-first Telegram auto-posting and multi-group scheduling platform with 24/7 cloud performance and instant TakaPulse billing.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

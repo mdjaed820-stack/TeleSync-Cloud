@@ -1,0 +1,901 @@
+import { decryptSecret, generateId } from '../lib/crypto';
+import {
+  ALL_WEEKDAYS,
+  computeAntiBanDelaySec,
+  evaluateQuietHoursWindow,
+  expandSpintax,
+  sanitizeHttpUrl,
+  validateExternalServiceUrl,
+} from '../lib/spintax';
+import type {
+  AccountType,
+  DispatchMode,
+  GroupHealthStatus,
+  KeepAlivePingResult,
+  LogStatus,
+  MediaType,
+  PostButton,
+  SourceType,
+  TargetGroup,
+  TransportType,
+  WeekdayKey,
+  WorkerBindings,
+} from '../lib/types';
+
+interface TaskDbRow {
+  id: string;
+  user_id: string;
+  account_id: string;
+  template_id?: string | null;
+  name: string;
+  source_type: SourceType;
+  source_ref: string;
+  source_message_id: number | null;
+  mode: DispatchMode;
+  message_template: string;
+  media_type?: MediaType;
+  media_url?: string;
+  buttons_json?: string;
+  spintax_enabled: number;
+  interval_minutes: number;
+  anti_ban_min_sec: number;
+  anti_ban_max_sec: number;
+  quiet_hours_enabled?: number;
+  active_start_time?: string;
+  active_end_time?: string;
+  schedule_timezone?: string;
+  active_days_json?: string;
+  flood_wait_pause: number;
+  sandbox_mode: number;
+  status: string;
+  total_sent: number;
+  total_failed: number;
+}
+
+interface AccountDbRow {
+  id: string;
+  user_id: string;
+  account_type: AccountType;
+  label: string;
+  api_id: string;
+  bot_token_enc: string | null;
+  api_hash_enc: string | null;
+  session_string_enc: string | null;
+  status: string;
+}
+
+export interface DispatchOutcome {
+  taskId: string;
+  taskName: string;
+  attempted: number;
+  sent: number;
+  failed: number;
+  skippedQuietHours?: boolean;
+  floodWaitTriggered: boolean;
+  logsCreated: number;
+}
+
+export interface CronDispatchSummary {
+  cron: string;
+  executedAt: string;
+  dueTasksFound: number;
+  totalSent: number;
+  totalFailed: number;
+  floodWaits: number;
+  keepAlive?: KeepAlivePingResult;
+  outcomes: DispatchOutcome[];
+}
+
+export interface BridgeConnectionConfig {
+  baseUrl: string;
+  secret: string;
+  timeoutMs: number;
+}
+
+async function getSettingValue(
+  env: WorkerBindings,
+  key: string,
+  fallback = ''
+): Promise<string> {
+  const row = await env.DB.prepare('SELECT value FROM settings WHERE key = ?')
+    .bind(key)
+    .first<{ value: string }>();
+  return row?.value ?? fallback;
+}
+
+async function upsertSetting(env: WorkerBindings, key: string, value: string): Promise<void> {
+  await env.DB.prepare(
+    'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+  )
+    .bind(key, value, new Date().toISOString())
+    .run();
+}
+
+export function parseButtonsJson(raw?: string | null): PostButton[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item) => item && typeof item.label === 'string' && typeof item.url === 'string')
+      .map((item) => ({ label: item.label.trim().slice(0, 64), url: sanitizeHttpUrl(item.url) }))
+      .filter((item) => item.label && item.url)
+      .slice(0, 6);
+  } catch {
+    return [];
+  }
+}
+
+export function parseActiveDaysJson(raw?: string | null): WeekdayKey[] {
+  if (!raw) return [...ALL_WEEKDAYS];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [...ALL_WEEKDAYS];
+    const valid = parsed.filter((d): d is WeekdayKey => ALL_WEEKDAYS.includes(d as WeekdayKey));
+    return valid.length > 0 ? valid : [...ALL_WEEKDAYS];
+  } catch {
+    return [...ALL_WEEKDAYS];
+  }
+}
+
+/**
+ * Resolves the external Python MTProto bridge URL and shared X-Bridge-Secret
+ * from D1 settings (falling back to environment secrets).
+ */
+export async function resolveBridgeConnection(
+  env: WorkerBindings
+): Promise<BridgeConnectionConfig> {
+  const [appBaseUrl, legacyUrl, secretEnc, timeoutStr] = await Promise.all([
+    getSettingValue(env, 'app_base_url', ''),
+    getSettingValue(env, 'mtproto_bridge_url', env.MTPROTO_BRIDGE_URL || ''),
+    getSettingValue(env, 'bridge_secret_enc', ''),
+    getSettingValue(env, 'mtproto_bridge_timeout_ms', env.MTPROTO_BRIDGE_TIMEOUT_MS || '3000'),
+  ]);
+
+  let secret = env.MTPROTO_BRIDGE_SECRET || '';
+  if (secretEnc) {
+    try {
+      secret = await decryptSecret(secretEnc, env.ENCRYPTION_KEY);
+    } catch {
+      // Keep env fallback if decryption key rotated
+    }
+  }
+
+  return {
+    baseUrl: (appBaseUrl || legacyUrl || env.MTPROTO_BRIDGE_URL || '').trim().replace(/\/+$/, ''),
+    secret: secret.trim(),
+    timeoutMs: Math.max(500, Math.min(3000, Number(timeoutStr) || 3000)),
+  };
+}
+
+/**
+ * Sends POST {app_base_url}/keep-alive with X-Bridge-Secret and stores live status + latency.
+ */
+export async function pingPythonBridgeKeepAlive(
+  env: WorkerBindings,
+  source: 'admin-test' | 'cron' = 'admin-test'
+): Promise<KeepAlivePingResult> {
+  const lastPingAt = new Date().toISOString();
+  const conn = await resolveBridgeConnection(env);
+
+  if (!conn.baseUrl) {
+    const result: KeepAlivePingResult = {
+      ok: false,
+      status: 'unconfigured',
+      latencyMs: 0,
+      lastPingAt,
+      message: 'Python server URL (app_base_url) is not configured yet.',
+    };
+    await upsertSetting(env, 'bridge_last_status', 'unconfigured');
+    if (source === 'cron') {
+      await upsertSetting(env, 'bridge_last_cron_result', `Skipped (${lastPingAt.slice(11, 16)} UTC): URL not set`);
+    }
+    return result;
+  }
+
+  const checked = validateExternalServiceUrl(conn.baseUrl);
+  if (!checked.ok || !checked.normalizedUrl) {
+    const result: KeepAlivePingResult = {
+      ok: false,
+      status: 'offline',
+      latencyMs: 0,
+      lastPingAt,
+      message: checked.ok ? 'Invalid server URL.' : checked.error,
+    };
+    await upsertSetting(env, 'bridge_last_status', 'offline');
+    await upsertSetting(env, 'bridge_last_ping_at', lastPingAt);
+    return result;
+  }
+
+  const started = Date.now();
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), conn.timeoutMs);
+
+  try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (conn.secret) {
+      headers['X-Bridge-Secret'] = conn.secret;
+    }
+
+    const res = await fetch(`${checked.normalizedUrl}/keep-alive`, {
+      method: 'POST',
+      headers,
+      signal: controller.signal,
+    });
+    const latencyMs = Math.max(1, Date.now() - started);
+    const ok = res.ok;
+    const status = ok ? 'online' : 'offline';
+    const message = ok
+      ? `Server Online (HTTP ${res.status} in ${latencyMs}ms)`
+      : `Server returned HTTP ${res.status} (${latencyMs}ms)`;
+
+    await Promise.all([
+      upsertSetting(env, 'bridge_last_status', status),
+      upsertSetting(env, 'bridge_last_latency_ms', String(latencyMs)),
+      upsertSetting(env, 'bridge_last_ping_at', lastPingAt),
+      source === 'cron'
+        ? upsertSetting(
+            env,
+            'bridge_last_cron_result',
+            `${ok ? 'OK' : 'WARN'} · HTTP ${res.status} · ${latencyMs}ms`
+          )
+        : Promise.resolve(),
+    ]);
+
+    return { ok, status, httpStatus: res.status, latencyMs, lastPingAt, message };
+  } catch (err) {
+    const latencyMs = Math.max(1, Date.now() - started);
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    const message = isAbort
+      ? `Keep-alive timed out after ${conn.timeoutMs}ms`
+      : 'Server unreachable or starting up';
+
+    await Promise.all([
+      upsertSetting(env, 'bridge_last_status', 'offline'),
+      upsertSetting(env, 'bridge_last_latency_ms', String(latencyMs)),
+      upsertSetting(env, 'bridge_last_ping_at', lastPingAt),
+      source === 'cron'
+        ? upsertSetting(env, 'bridge_last_cron_result', `Offline · ${message}`)
+        : Promise.resolve(),
+    ]);
+
+    return { ok: false, status: 'offline', latencyMs, lastPingAt, message };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function buildHumanErrorTip(errorCode: string | null, errorMessage: string | null): string {
+  const msg = (errorMessage || '').toLowerCase();
+  if (errorCode === 'FLOOD_WAIT' || errorCode === 'FLOOD_WAIT_429' || msg.includes('slow mode')) {
+    return 'This group has Slow Mode active. Try increasing the task interval or anti-ban delay.';
+  }
+  if (msg.includes('chat not found') || msg.includes('peer')) {
+    return 'Double-check the group @username or numeric chat ID and confirm membership.';
+  }
+  if (msg.includes('right') || msg.includes('muted') || msg.includes('forbidden') || msg.includes('banned')) {
+    return 'Posting permission is restricted in this group. Verify you can send messages there.';
+  }
+  return 'Delivery paused after repeated errors. Confirm group access and click Retry to test again.';
+}
+
+async function callTelegramBotApi(
+  botToken: string,
+  task: TaskDbRow,
+  targetChatId: string,
+  renderedText: string,
+  buttons: PostButton[]
+): Promise<{
+  ok: boolean;
+  status: LogStatus;
+  messageId: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  retryAfterSec?: number;
+}> {
+  const baseUrl = `https://api.telegram.org/bot${encodeURIComponent(botToken)}`;
+  const mediaType = task.media_type || 'none';
+  const mediaUrl = sanitizeHttpUrl(task.media_url || '');
+  const replyMarkup =
+    buttons.length > 0
+      ? {
+          inline_keyboard: buttons.map((b) => [{ text: b.label, url: b.url }]),
+        }
+      : undefined;
+
+  let endpoint = 'sendMessage';
+  let body: Record<string, unknown> = {
+    chat_id: targetChatId,
+    text: renderedText || `Scheduled update from ${task.source_ref}`,
+    disable_web_page_preview: false,
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  };
+
+  if (task.mode === 'forward' && task.source_message_id) {
+    endpoint = 'forwardMessage';
+    body = {
+      chat_id: targetChatId,
+      from_chat_id: task.source_ref,
+      message_id: task.source_message_id,
+    };
+  } else if (mediaType === 'image' && mediaUrl) {
+    endpoint = 'sendPhoto';
+    body = {
+      chat_id: targetChatId,
+      photo: mediaUrl,
+      caption: renderedText || undefined,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    };
+  } else if (mediaType === 'video' && mediaUrl) {
+    endpoint = 'sendVideo';
+    body = {
+      chat_id: targetChatId,
+      video: mediaUrl,
+      caption: renderedText || undefined,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    };
+  } else if (task.mode === 'copy' && task.source_message_id && !task.message_template.trim()) {
+    endpoint = 'copyMessage';
+    body = {
+      chat_id: targetChatId,
+      from_chat_id: task.source_ref,
+      message_id: task.source_message_id,
+    };
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+
+  try {
+    const res = await fetch(`${baseUrl}/${endpoint}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error_code?: number;
+      description?: string;
+      result?: { message_id?: number };
+      parameters?: { retry_after?: number };
+    };
+
+    if (res.ok && data.ok) {
+      return {
+        ok: true,
+        status: 'sent',
+        messageId: data.result?.message_id ? String(data.result.message_id) : null,
+        errorCode: null,
+        errorMessage: null,
+      };
+    }
+
+    if (res.status === 429 || data.error_code === 429) {
+      const retryAfter = data.parameters?.retry_after ?? 60;
+      return {
+        ok: false,
+        status: 'flood_wait',
+        messageId: null,
+        errorCode: 'FLOOD_WAIT_429',
+        errorMessage: data.description || `Telegram Flood-Wait (${retryAfter}s)`,
+        retryAfterSec: retryAfter,
+      };
+    }
+
+    return {
+      ok: false,
+      status: 'failed',
+      messageId: null,
+      errorCode: String(data.error_code ?? res.status),
+      errorMessage: data.description || 'Telegram Bot API rejected the request',
+    };
+  } catch (err) {
+    return {
+      ok: false,
+      status: 'failed',
+      messageId: null,
+      errorCode: 'NETWORK_ERROR',
+      errorMessage: err instanceof Error ? err.message : 'Telegram request timed out',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function callMtprotoBridge(
+  conn: BridgeConnectionConfig,
+  payload: Record<string, unknown>
+): Promise<{
+  ok: boolean;
+  status: LogStatus;
+  messageId: string | null;
+  errorCode: string | null;
+  errorMessage: string | null;
+  retryAfterSec?: number;
+}> {
+  const checked = validateExternalServiceUrl(conn.baseUrl);
+  if (!checked.ok || !checked.normalizedUrl) {
+    return {
+      ok: false,
+      status: 'failed',
+      messageId: null,
+      errorCode: 'RELAY_UNAVAILABLE',
+      errorMessage: checked.ok
+        ? 'Personal account delivery service is not yet configured by your administrator.'
+        : checked.error,
+    };
+  }
+
+  const controller = new AbortController();
+  const clampedTimeout = Math.max(500, Math.min(3000, conn.timeoutMs));
+  const timer = setTimeout(() => controller.abort(), clampedTimeout);
+
+  try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (conn.secret) {
+      headers['X-Bridge-Secret'] = conn.secret;
+      headers['Authorization'] = `Bearer ${conn.secret}`;
+    }
+
+    const res = await fetch(`${checked.normalizedUrl}/dispatch`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    });
+
+    const data = (await res.json().catch(() => ({}))) as {
+      ok?: boolean;
+      message_id?: string | number;
+      error_code?: string;
+      error?: string;
+      retry_after?: number;
+    };
+
+    if (res.ok && data.ok !== false) {
+      return {
+        ok: true,
+        status: 'sent',
+        messageId: data.message_id ? String(data.message_id) : `ps_${Date.now()}`,
+        errorCode: null,
+        errorMessage: null,
+      };
+    }
+
+    if (res.status === 429 || data.error_code === 'FLOOD_WAIT') {
+      return {
+        ok: false,
+        status: 'flood_wait',
+        messageId: null,
+        errorCode: 'FLOOD_WAIT',
+        errorMessage: data.error || 'Cooldown triggered by Telegram rate limits',
+        retryAfterSec: data.retry_after ?? 120,
+      };
+    }
+
+    return {
+      ok: false,
+      status: 'failed',
+      messageId: null,
+      errorCode: data.error_code || `RELAY_${res.status}`,
+      errorMessage: data.error || `Delivery relay returned HTTP ${res.status}`,
+    };
+  } catch (err) {
+    const isAbort = err instanceof Error && err.name === 'AbortError';
+    return {
+      ok: false,
+      status: 'failed',
+      messageId: null,
+      errorCode: isAbort ? 'RELAY_TIMEOUT' : 'RELAY_ERROR',
+      errorMessage: isAbort
+        ? 'Delivery relay exceeded its safety timeout. Will retry next cycle.'
+        : err instanceof Error
+          ? err.message
+          : 'Unable to reach personal account delivery service.',
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function dispatchSingleTask(
+  env: WorkerBindings,
+  taskId: string,
+  options?: { onlyGroupId?: string; ignoreQuietHours?: boolean }
+): Promise<DispatchOutcome> {
+  const task = await env.DB.prepare('SELECT * FROM autopost_tasks WHERE id = ?')
+    .bind(taskId)
+    .first<TaskDbRow>();
+
+  if (!task) {
+    throw new Error('Task not found');
+  }
+
+  const account = await env.DB.prepare('SELECT * FROM tg_accounts WHERE id = ?')
+    .bind(task.account_id)
+    .first<AccountDbRow>();
+
+  const nowIso = new Date().toISOString();
+  const nextRunIso = new Date(
+    Date.now() + Math.max(5, task.interval_minutes) * 60_000
+  ).toISOString();
+
+  // Respect Smart Quiet Hours window during scheduled runs
+  if (!options?.ignoreQuietHours && task.quiet_hours_enabled === 1) {
+    const activeDays = parseActiveDaysJson(task.active_days_json);
+    const windowCheck = evaluateQuietHoursWindow({
+      enabled: true,
+      startTime: task.active_start_time || '09:00',
+      endTime: task.active_end_time || '23:30',
+      timezone: task.schedule_timezone || 'Asia/Dhaka',
+      activeDays,
+    });
+
+    if (!windowCheck.allowed) {
+      if (account) {
+        await env.DB.prepare(
+          `INSERT INTO post_logs (
+            id, user_id, task_id, account_id, target_chat_id, target_title,
+            dispatch_mode, transport, status, rendered_preview, anti_ban_delay_sec,
+            telegram_message_id, error_code, error_message, duration_ms, created_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+          .bind(
+            generateId('log'),
+            task.user_id,
+            task.id,
+            account.id,
+            'schedule',
+            'Quiet Hours Schedule',
+            task.mode,
+            task.sandbox_mode === 1 ? 'sandbox' : account.account_type === 'bot' ? 'bot_api' : 'mtproto_bridge',
+            'skipped',
+            windowCheck.reason,
+            0,
+            null,
+            'QUIET_HOURS',
+            windowCheck.reason,
+            1,
+            nowIso
+          )
+          .run();
+      }
+      await env.DB.prepare(
+        'UPDATE autopost_tasks SET last_run_at = ?, next_run_at = ?, last_error = ?, updated_at = ? WHERE id = ?'
+      )
+        .bind(nowIso, nextRunIso, windowCheck.reason, nowIso, task.id)
+        .run();
+
+      return {
+        taskId: task.id,
+        taskName: task.name,
+        attempted: 0,
+        sent: 0,
+        failed: 0,
+        skippedQuietHours: true,
+        floodWaitTriggered: false,
+        logsCreated: account ? 1 : 0,
+      };
+    }
+  }
+
+  let groups: TargetGroup[] = [];
+  if (options?.onlyGroupId) {
+    const grp = await env.DB.prepare(
+      'SELECT * FROM target_groups WHERE id = ? AND task_id = ? AND user_id = ?'
+    )
+      .bind(options.onlyGroupId, task.id, task.user_id)
+      .first<TargetGroup>();
+    if (grp) groups = [grp];
+  } else {
+    const groupsRes = await env.DB.prepare(
+      'SELECT * FROM target_groups WHERE task_id = ? AND is_active = 1 ORDER BY created_at ASC'
+    )
+      .bind(task.id)
+      .all<TargetGroup>();
+    groups = groupsRes.results || [];
+  }
+
+  let sent = 0;
+  let failed = 0;
+  let floodWaitTriggered = false;
+  let lastError: string | null = null;
+  let logsCreated = 0;
+
+  if (!account || groups.length === 0) {
+    await env.DB.prepare(
+      'UPDATE autopost_tasks SET last_run_at = ?, next_run_at = ?, last_error = ?, updated_at = ? WHERE id = ?'
+    )
+      .bind(
+        nowIso,
+        nextRunIso,
+        !account
+          ? 'Connected Telegram account slot not found'
+          : 'No active target groups configured',
+        nowIso,
+        task.id
+      )
+      .run();
+
+    return {
+      taskId: task.id,
+      taskName: task.name,
+      attempted: 0,
+      sent: 0,
+      failed: 0,
+      floodWaitTriggered: false,
+      logsCreated: 0,
+    };
+  }
+
+  const bridgeConn = await resolveBridgeConnection(env);
+  const buttons = parseButtonsJson(task.buttons_json);
+
+  let decryptedBotToken: string | null = null;
+  let decryptedApiHash: string | null = null;
+  let decryptedSession: string | null = null;
+
+  if (task.sandbox_mode !== 1) {
+    try {
+      if (account.account_type === 'bot' && account.bot_token_enc) {
+        decryptedBotToken = await decryptSecret(account.bot_token_enc, env.ENCRYPTION_KEY);
+      } else if (account.account_type === 'mtproto') {
+        if (account.api_hash_enc) {
+          decryptedApiHash = await decryptSecret(account.api_hash_enc, env.ENCRYPTION_KEY);
+        }
+        if (account.session_string_enc) {
+          decryptedSession = await decryptSecret(account.session_string_enc, env.ENCRYPTION_KEY);
+        }
+      }
+    } catch {
+      lastError = 'Unable to unlock saved credentials. Reconnect your account slot.';
+    }
+  }
+
+  for (const group of groups) {
+    const startMs = Date.now();
+    const delaySec = computeAntiBanDelaySec(task.anti_ban_min_sec, task.anti_ban_max_sec);
+    const baseText =
+      task.message_template.trim() ||
+      `[${task.mode === 'forward' ? 'Forwarded' : 'Copied'} from ${task.source_ref}]`;
+    const rendered = task.spintax_enabled === 1 ? expandSpintax(baseText) : baseText;
+
+    let transport: TransportType =
+      task.sandbox_mode === 1
+        ? 'sandbox'
+        : account.account_type === 'bot'
+          ? 'bot_api'
+          : 'mtproto_bridge';
+
+    let status: LogStatus = 'sent';
+    let messageId: string | null = null;
+    let errorCode: string | null = null;
+    let errorMessage: string | null = null;
+    let retryAfterSec: number | undefined;
+
+    if (task.sandbox_mode === 1) {
+      transport = 'sandbox';
+      status = 'sent';
+      messageId = `sbx_${Math.floor(100000 + Math.random() * 899999)}`;
+    } else if (account.account_type === 'bot') {
+      if (!decryptedBotToken) {
+        status = 'failed';
+        errorCode = 'CREDENTIAL_ERROR';
+        errorMessage = lastError || 'Bot token unavailable';
+      } else {
+        const res = await callTelegramBotApi(
+          decryptedBotToken,
+          task,
+          group.chat_id,
+          rendered,
+          buttons
+        );
+        status = res.status;
+        messageId = res.messageId;
+        errorCode = res.errorCode;
+        errorMessage = res.errorMessage;
+        retryAfterSec = res.retryAfterSec;
+      }
+    } else {
+      const res = await callMtprotoBridge(bridgeConn, {
+        account_id: account.id,
+        api_id: account.api_id,
+        api_hash: decryptedApiHash,
+        session_string: decryptedSession,
+        source_type: task.source_type,
+        source_ref: task.source_ref,
+        source_message_id: task.source_message_id,
+        target_chat_id: group.chat_id,
+        mode: task.mode,
+        text: rendered,
+        media_type: task.media_type || 'none',
+        media_url: task.media_url || '',
+        buttons,
+        anti_ban_delay_sec: delaySec,
+      });
+      status = res.status;
+      messageId = res.messageId;
+      errorCode = res.errorCode;
+      errorMessage = res.errorMessage;
+      retryAfterSec = res.retryAfterSec;
+    }
+
+    const durationMs = Math.max(12, Date.now() - startMs);
+    const logId = generateId('log');
+    const logCreatedAt = new Date().toISOString();
+
+    await env.DB.prepare(
+      `INSERT INTO post_logs (
+        id, user_id, task_id, account_id, target_chat_id, target_title,
+        dispatch_mode, transport, status, rendered_preview, anti_ban_delay_sec,
+        telegram_message_id, error_code, error_message, duration_ms, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+      .bind(
+        logId,
+        task.user_id,
+        task.id,
+        account.id,
+        group.chat_id,
+        group.title,
+        task.mode,
+        transport,
+        status,
+        rendered.slice(0, 280),
+        delaySec,
+        messageId,
+        errorCode,
+        errorMessage,
+        durationMs,
+        logCreatedAt
+      )
+      .run();
+
+    logsCreated += 1;
+
+    if (status === 'sent') {
+      sent += 1;
+      await env.DB.prepare(
+        'UPDATE target_groups SET is_active = ?, last_post_at = ?, last_status = ?, health_status = ?, consecutive_failures = ?, auto_paused = ?, last_error_tip = ? WHERE id = ?'
+      )
+        .bind(1, logCreatedAt, 'sent', 'healthy' satisfies GroupHealthStatus, 0, 0, null, group.id)
+        .run();
+    } else {
+      failed += 1;
+      lastError = errorMessage || errorCode || 'Dispatch error';
+      const nextConsecutive = Number(group.consecutive_failures ?? 0) + 1;
+      const shouldAutoPause = nextConsecutive >= 3 && status !== 'flood_wait';
+      const nextHealth: GroupHealthStatus =
+        status === 'flood_wait'
+          ? 'slow_mode'
+          : shouldAutoPause
+            ? 'muted_failed'
+            : 'slow_mode';
+      const tip = buildHumanErrorTip(errorCode, errorMessage);
+
+      await env.DB.prepare(
+        'UPDATE target_groups SET is_active = ?, last_post_at = ?, last_status = ?, health_status = ?, consecutive_failures = ?, auto_paused = ?, last_error_tip = ? WHERE id = ?'
+      )
+        .bind(
+          shouldAutoPause ? 0 : 1,
+          logCreatedAt,
+          status === 'skipped' ? 'idle' : status,
+          nextHealth,
+          nextConsecutive,
+          shouldAutoPause ? 1 : 0,
+          tip,
+          group.id
+        )
+        .run();
+
+      if (status === 'flood_wait') {
+        floodWaitTriggered = true;
+        const cooldownIso = new Date(Date.now() + (retryAfterSec ?? 90) * 1000).toISOString();
+        await env.DB.prepare(
+          'UPDATE tg_accounts SET status = ?, flood_wait_until = ?, updated_at = ? WHERE id = ?'
+        )
+          .bind('flood_wait', cooldownIso, logCreatedAt, account.id)
+          .run();
+        if (task.flood_wait_pause === 1) {
+          break;
+        }
+      }
+    }
+  }
+
+  const nextStatus =
+    floodWaitTriggered && task.flood_wait_pause === 1 ? 'flood_wait' : task.status;
+
+  await env.DB.prepare(
+    `UPDATE autopost_tasks
+     SET status = ?, last_run_at = ?, next_run_at = ?,
+         total_sent = total_sent + ?, total_failed = total_failed + ?,
+         last_error = ?, updated_at = ?
+     WHERE id = ?`
+  )
+    .bind(
+      nextStatus,
+      nowIso,
+      nextRunIso,
+      sent,
+      failed,
+      lastError,
+      nowIso,
+      task.id
+    )
+    .run();
+
+  return {
+    taskId: task.id,
+    taskName: task.name,
+    attempted: sent + failed,
+    sent,
+    failed,
+    floodWaitTriggered,
+    logsCreated,
+  };
+}
+
+export async function runScheduledCronDispatch(
+  env: WorkerBindings,
+  cronExpression = '*/5 * * * *'
+): Promise<CronDispatchSummary> {
+  const executedAt = new Date().toISOString();
+  const keepAlive = await pingPythonBridgeKeepAlive(env, 'cron');
+  const maintenance = await getSettingValue(env, 'maintenance_mode', '0');
+
+  if (maintenance === '1') {
+    return {
+      cron: cronExpression,
+      executedAt,
+      dueTasksFound: 0,
+      totalSent: 0,
+      totalFailed: 0,
+      floodWaits: 0,
+      keepAlive,
+      outcomes: [],
+    };
+  }
+
+  const maxBatch = Math.max(
+    1,
+    Math.min(50, Number(await getSettingValue(env, 'max_cron_batch_size', '25')) || 25)
+  );
+
+  const dueRes = await env.DB.prepare(
+    `SELECT id FROM autopost_tasks
+     WHERE status = 'active' AND next_run_at <= ?
+     ORDER BY next_run_at ASC
+     LIMIT ?`
+  )
+    .bind(executedAt, maxBatch)
+    .all<{ id: string }>();
+
+  const dueIds = (dueRes.results || []).map((r) => r.id);
+  const outcomes: DispatchOutcome[] = [];
+  let totalSent = 0;
+  let totalFailed = 0;
+  let floodWaits = 0;
+
+  for (const id of dueIds) {
+    const outcome = await dispatchSingleTask(env, id);
+    outcomes.push(outcome);
+    totalSent += outcome.sent;
+    totalFailed += outcome.failed;
+    if (outcome.floodWaitTriggered) floodWaits += 1;
+  }
+
+  return {
+    cron: cronExpression,
+    executedAt,
+    dueTasksFound: dueIds.length,
+    totalSent,
+    totalFailed,
+    floodWaits,
+    keepAlive,
+    outcomes,
+  };
+}
