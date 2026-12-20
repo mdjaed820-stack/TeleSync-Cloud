@@ -2035,6 +2035,10 @@ export function createHonoApp() {
     if (auth instanceof Response) return auth;
 
     const id = c.req.param('id');
+    if (!id) {
+      return c.json({ error: 'Task not found' }, 404);
+    }
+
     const task =
       auth.role === 'admin'
         ? await c.env.DB.prepare('SELECT * FROM autopost_tasks WHERE id = ?')
@@ -2058,6 +2062,9 @@ export function createHonoApp() {
 
     const taskId = c.req.param('id');
     const groupId = c.req.param('groupId');
+    if (!taskId || !groupId) {
+      return c.json({ error: 'Target group not found.' }, 404);
+    }
 
     const group = await c.env.DB.prepare(
       'SELECT * FROM target_groups WHERE id = ? AND task_id = ? AND user_id = ?'

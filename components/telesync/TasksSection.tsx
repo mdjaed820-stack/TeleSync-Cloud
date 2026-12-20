@@ -126,7 +126,8 @@ export default function TasksSection({
   const maxGroups = user.plan?.max_groups_per_task ?? 5;
 
   useEffect(() => {
-    if (prefillTemplate && openCreateModal) {
+    if (!prefillTemplate || !openCreateModal) return;
+    const timer = window.setTimeout(() => {
       setEditingTaskId(null);
       setTemplateId(prefillTemplate.id);
       setName(`${prefillTemplate.name} Campaign`);
@@ -136,7 +137,8 @@ export default function TasksSection({
       setButtons(prefillTemplate.buttons);
       setMode('copy');
       onClearPrefillTemplate();
-    }
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [prefillTemplate, openCreateModal, onClearPrefillTemplate]);
 
   function resetDrawerForm() {

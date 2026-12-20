@@ -273,17 +273,12 @@ export default function TeleSyncShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [user]);
 
-  useEffect(() => {
-    if (token) {
-      void refreshWorkspace(token);
-    }
-  }, [token, refreshWorkspace]);
-
   function handleAuthenticated(nextToken: string, nextUser: UserProfile) {
     setToken(nextToken);
     setUser(nextUser);
     setWorkspaceLoaded(false);
     setActiveNav('overview');
+    void refreshWorkspace(nextToken);
   }
 
   const handleGoogleAuthenticated = useCallback(async () => {

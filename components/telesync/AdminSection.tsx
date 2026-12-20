@@ -111,7 +111,8 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
   const [triggeringUpdate, setTriggeringUpdate] = useState(false);
   const [updateStarted, setUpdateStarted] = useState(false);
   const [updateError, setUpdateError] = useState<string | null>(null);
-  const [runtimeOrigin, setRuntimeOrigin] = useState('');
+  const runtimeOrigin =
+    typeof window !== 'undefined' && window.location?.origin ? window.location.origin : '';
 
   const [data, setData] = useState<AdminOverviewData | null>(null);
   const [settings, setSettings] = useState<PlatformSettings>({
@@ -152,12 +153,6 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
   const [savingPlanId, setSavingPlanId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
-  useEffect(() => {
-    if (typeof window !== 'undefined' && window.location?.origin) {
-      setRuntimeOrigin(window.location.origin);
-    }
-  }, []);
-
   const loadAdmin = useCallback(async () => {
     if (user.role !== 'admin') {
       setLoading(false);
@@ -195,7 +190,15 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
   }, [token, user.role]);
 
   useEffect(() => {
-    void loadAdmin();
+    let cancelled = false;
+    Promise.resolve().then(() => {
+      if (!cancelled) {
+        void loadAdmin();
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
   }, [loadAdmin]);
 
   if (user.role !== 'admin') {

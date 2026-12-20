@@ -99,7 +99,7 @@ export default function PostPreviewCard({
         {mediaType !== 'none' && (
           <div className="px-3.5 pt-2">
             <div className="rounded-lg border border-[#242838] bg-[#07080C] overflow-hidden">
-              {mediaType === 'photo' && hasSafeMediaUrl ? (
+              {mediaType === 'image' && hasSafeMediaUrl ? (
                 <div className="relative h-36 w-full bg-[#121520] flex items-center justify-center overflow-hidden">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
@@ -112,7 +112,7 @@ export default function PostPreviewCard({
               ) : (
                 <div className="px-3.5 py-4 flex items-center gap-3 text-slate-300">
                   <span className="h-9 w-9 rounded-lg bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0">
-                    {mediaType === 'photo' ? (
+                    {mediaType === 'image' ? (
                       <ImageIcon className="w-4 h-4" />
                     ) : mediaType === 'video' ? (
                       <Film className="w-4 h-4" />

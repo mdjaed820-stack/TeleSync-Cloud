@@ -303,9 +303,8 @@ export default function TemplatesSection({
                     className="w-full h-11 px-3 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="none">Text Only</option>
-                    <option value="photo">Photo + Caption</option>
+                    <option value="image">Image + Caption</option>
                     <option value="video">Video + Caption</option>
-                    <option value="document">Document + Caption</option>
                   </select>
                 </div>
 
@@ -430,7 +429,9 @@ export default function TemplatesSection({
           </ObsidianCard>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {templates.map((tpl, index) => (
+            {templates.map((tpl, index) => {
+              const attachedCount = tasks.filter((task) => task.template_id === tpl.id).length;
+              return (
               <ScrollReveal key={tpl.id} delayMs={Math.min(index * 45, 180)}>
                 <ObsidianCard
                   accent={tpl.category === 'alert' ? 'amber' : 'cyan'}
@@ -447,7 +448,7 @@ export default function TemplatesSection({
                           {tpl.buttons.length > 0
                             ? ` · ${tpl.buttons.length} button${tpl.buttons.length === 1 ? '' : 's'}`
                             : ''}
-                          {' · '}Attached {tpl.usage_count} time{tpl.usage_count === 1 ? '' : 's'}
+                          {' · '}Attached {attachedCount} time{attachedCount === 1 ? '' : 's'}
                         </p>
                       </div>
                       <div className="flex items-center gap-1 shrink-0">
@@ -520,7 +521,8 @@ export default function TemplatesSection({
                   </div>
                 </ObsidianCard>
               </ScrollReveal>
-            ))}
+              );
+            })}
           </div>
         )}
       </section>
