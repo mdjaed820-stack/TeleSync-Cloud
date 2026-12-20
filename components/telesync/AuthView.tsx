@@ -207,7 +207,7 @@ export default function AuthView({
       id: undefined,
       accent: 'cyan' as const,
       icon: Sparkles,
-      iconClass: 'bg-cyan-500/15 border-cyan-400/25 text-cyan-300',
+      iconClass: 'bg-cyan-500/15 border-cyan-400/25 text-indigo-300',
       title: 'Smart Spintax & Anti-Ban Delays',
       body: 'Randomize phrasing with {Hi|Hello|Hey} templates, Quiet Hours, and custom pacing windows to keep every group natural.',
     },
@@ -222,39 +222,39 @@ export default function AuthView({
   ];
 
   return (
-    <div className="relative min-h-screen bg-[#050507] text-slate-100 flex flex-col overflow-x-clip">
+    <div className="relative min-h-screen bg-[#09090b] text-zinc-100 flex flex-col overflow-x-clip">
       {/* Subtle zero-lag radial ambient glow */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_60%_45%_at_20%_0%,rgba(99,102,241,0.16),transparent_65%),radial-gradient(ellipse_55%_40%_at_85%_15%,rgba(34,211,238,0.1),transparent_65%)]"
+        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_60%_45%_at_20%_0%,rgba(99,102,241,0.16),transparent_65%),radial-gradient(ellipse_55%_40%_at_85%_15%,rgba(139,92,246,0.12),transparent_65%)]"
       />
 
       {/* Sticky frosted dark header */}
-      <header className="sticky top-0 z-30 w-full bg-[#050507]/85 backdrop-blur-md border-b border-[#1F2230]/80">
+      <header className="sticky top-0 z-30 w-full bg-[#09090b]/80 backdrop-blur-md border-b border-white/10">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-6">
           <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
             {branding.logo_url ? (
               <img
                 src={branding.logo_url}
                 alt={`${brandName} logo`}
-                className="h-9 w-9 rounded-xl object-contain bg-[#0E0F14] border border-[#242838] p-1 shrink-0"
+                className="h-9 w-9 rounded-xl object-contain bg-[#0f111a] border border-white/10 p-1 shrink-0"
               />
             ) : (
-              <span className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 text-white flex items-center justify-center shadow-lg shadow-indigo-500/20">
+              <span className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white flex items-center justify-center shadow-lg shadow-indigo-500/20">
                 <Send className="w-4 h-4" />
               </span>
             )}
             <span className="text-base font-bold tracking-tight text-white">{brandName}</span>
           </div>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-400">
-            <a href="#benefits" className="hover:text-cyan-300 transition-colors whitespace-nowrap shrink-0">
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-400">
+            <a href="#benefits" className="hover:text-indigo-300 transition-colors whitespace-nowrap shrink-0">
               Capabilities
             </a>
-            <a href="#security" className="hover:text-cyan-300 transition-colors whitespace-nowrap shrink-0">
+            <a href="#security" className="hover:text-indigo-300 transition-colors whitespace-nowrap shrink-0">
               Security
             </a>
-            <a href="#billing" className="hover:text-cyan-300 transition-colors whitespace-nowrap shrink-0">
+            <a href="#billing" className="hover:text-indigo-300 transition-colors whitespace-nowrap shrink-0">
               TakaPulse Billing
             </a>
           </nav>
@@ -265,7 +265,7 @@ export default function AuthView({
               setMode(mode === 'register' ? 'login' : 'register');
               setError(null);
             }}
-            className="px-4 py-2 min-h-[40px] text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-cyan-500 rounded-xl transition-colors active:scale-[0.98] whitespace-nowrap shrink-0"
+            className="px-4 py-2 min-h-[40px] text-sm font-semibold text-white bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-violet-500 rounded-xl transition-colors active:scale-[0.98] whitespace-nowrap shrink-0"
           >
             {mode === 'register' ? 'Sign In' : 'Create Account'}
           </button>
@@ -277,13 +277,13 @@ export default function AuthView({
         <section className="lg:col-span-7 space-y-8" id="benefits">
           <ScrollReveal>
             <div className="space-y-4">
-              <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-full bg-[#0E0F14] border border-[#1F2230]">
+              <div className="inline-flex items-center gap-3 px-3 py-1.5 rounded-full bg-[#0f111a] border border-white/10">
                 <StatusPulseDot variant="active" label={brandTagline} />
               </div>
               <h1 className="text-3xl sm:text-4xl lg:text-[42px] font-bold tracking-tight text-white leading-[1.15] [text-wrap:balance]">
                 Schedule and broadcast Telegram posts across every group automatically.
               </h1>
-              <p className="text-base text-slate-400 leading-relaxed max-w-xl">
+              <p className="text-base text-zinc-400 leading-relaxed max-w-xl">
                 Connect Telegram bots or personal accounts with quick phone verification, configure
                 Forward or Copy delivery with smart anti-ban pacing and Spintax variations, and
                 monitor every post live from one mobile-ready dashboard.
@@ -303,7 +303,7 @@ export default function AuthView({
                       <Icon className="w-4 h-4" />
                     </div>
                     <h2 className="text-sm font-semibold text-white">{card.title}</h2>
-                    <p className="text-sm text-slate-400 leading-relaxed">{card.body}</p>
+                    <p className="text-sm text-zinc-400 leading-relaxed">{card.body}</p>
                   </ObsidianCard>
                 </ScrollReveal>
               );
@@ -322,7 +322,7 @@ export default function AuthView({
                     ? 'Create Your Workspace'
                     : `Sign In to ${brandName}`}
               </h2>
-              <p className="text-sm text-slate-400">
+              <p className="text-sm text-zinc-400">
                 {mode === 'claim_admin'
                   ? 'Set up the primary administrator account to unlock full platform management.'
                   : mode === 'register'
@@ -332,7 +332,7 @@ export default function AuthView({
             </div>
 
             {/* Sliding layoutId segmented mode control */}
-            <div className="grid grid-cols-2 sm:flex items-center gap-1 p-1 bg-[#07080C] border border-[#1F2230] rounded-xl">
+            <div className="grid grid-cols-2 sm:flex items-center gap-1 p-1 bg-[#0b0c12] border border-white/10 rounded-xl">
               <button
                 type="button"
                 onClick={() => {
@@ -340,14 +340,14 @@ export default function AuthView({
                   setError(null);
                 }}
                 className={`relative flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                  mode === 'login' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                  mode === 'login' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 {mode === 'login' && (
                   <motion.span
                     layoutId="auth-mode-indicator"
                     transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 rounded-lg bg-[#161925] border border-indigo-400/35"
+                    className="absolute inset-0 rounded-lg bg-white/[0.06] border border-indigo-400/35"
                   />
                 )}
                 <span className="relative z-10">Sign In</span>
@@ -360,14 +360,14 @@ export default function AuthView({
                   setError(null);
                 }}
                 className={`relative flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                  mode === 'register' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                  mode === 'register' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 {mode === 'register' && (
                   <motion.span
                     layoutId="auth-mode-indicator"
                     transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 rounded-lg bg-[#161925] border border-indigo-400/35"
+                    className="absolute inset-0 rounded-lg bg-white/[0.06] border border-indigo-400/35"
                   />
                 )}
                 <span className="relative z-10">Create Account</span>
@@ -381,7 +381,7 @@ export default function AuthView({
                     setError(null);
                   }}
                   className={`relative col-span-2 sm:flex-1 py-2 px-3 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap ${
-                    mode === 'claim_admin' ? 'text-white' : 'text-cyan-300 hover:text-cyan-200'
+                    mode === 'claim_admin' ? 'text-white' : 'text-indigo-300 hover:text-indigo-200'
                   }`}
                 >
                   {mode === 'claim_admin' && (
@@ -415,8 +415,8 @@ export default function AuthView({
                 </button>
 
                 <div className="relative flex items-center justify-center">
-                  <span className="w-full border-t border-[#1F2230]" />
-                  <span className="absolute bg-[#0E0F14] px-3 text-[11px] font-medium text-slate-500">
+                  <span className="w-full border-t border-white/10" />
+                  <span className="absolute bg-[#0f111a] px-3 text-[11px] font-medium text-zinc-500">
                     or continue with email
                   </span>
                 </div>
@@ -426,7 +426,7 @@ export default function AuthView({
             <form onSubmit={handleSubmit} className="space-y-4">
               {(mode === 'register' || mode === 'claim_admin') && (
                 <div className="space-y-1.5">
-                  <label htmlFor="auth-name" className="block text-xs font-semibold text-slate-300">
+                  <label htmlFor="auth-name" className="block text-xs font-semibold text-zinc-300">
                     Full Name
                   </label>
                   <input
@@ -436,13 +436,13 @@ export default function AuthView({
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="Alex Rahman"
-                    className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-400/60"
+                    className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-400/60"
                   />
                 </div>
               )}
 
               <div className="space-y-1.5">
-                <label htmlFor="auth-email" className="block text-xs font-semibold text-slate-300">
+                <label htmlFor="auth-email" className="block text-xs font-semibold text-zinc-300">
                   Email Address
                 </label>
                 <input
@@ -452,12 +452,12 @@ export default function AuthView({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@company.com"
-                  className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-400/60"
+                  className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-400/60"
                 />
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="auth-password" className="block text-xs font-semibold text-slate-300">
+                <label htmlFor="auth-password" className="block text-xs font-semibold text-zinc-300">
                   Password
                 </label>
                 <input
@@ -468,7 +468,7 @@ export default function AuthView({
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder={mode === 'login' ? 'Enter password' : 'Minimum 8 characters'}
-                  className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-400/60"
+                  className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-400/60"
                 />
               </div>
 
@@ -476,7 +476,7 @@ export default function AuthView({
                 <div className="space-y-1.5">
                   <label
                     htmlFor="auth-passcode"
-                    className="block text-xs font-semibold text-slate-300"
+                    className="block text-xs font-semibold text-zinc-300"
                   >
                     Admin Setup Passcode
                   </label>
@@ -487,7 +487,7 @@ export default function AuthView({
                     value={passcode}
                     onChange={(e) => setPasscode(e.target.value)}
                     placeholder="Enter configured setup passcode"
-                    className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-400/60"
+                    className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-indigo-400/60"
                   />
                 </div>
               )}
@@ -504,7 +504,7 @@ export default function AuthView({
               <button
                 type="submit"
                 disabled={submitting || googleLoading}
-                className="w-full h-11 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
+                className="w-full h-11 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
               >
                 <span>
                   {submitting
@@ -519,7 +519,7 @@ export default function AuthView({
               </button>
             </form>
 
-            <div className="pt-4 border-t border-[#1F2230] flex items-center gap-2 text-xs text-slate-400">
+            <div className="pt-4 border-t border-white/10 flex items-center gap-2 text-xs text-zinc-400">
               <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
               <span>Fully Managed Hosting &amp; Auto-Updates · Enterprise-Grade Security</span>
             </div>
@@ -527,8 +527,8 @@ export default function AuthView({
         </ScrollReveal>
       </main>
 
-      <footer className="relative z-10 w-full border-t border-[#1F2230]/80 bg-[#050507]/90">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-500">
+      <footer className="relative z-10 w-full border-t border-white/10 bg-[#09090b]/90">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-zinc-500">
           <div className="flex items-center gap-2">
             {branding.logo_url && (
               <img

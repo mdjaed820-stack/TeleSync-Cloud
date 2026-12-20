@@ -106,7 +106,8 @@ CREATE TABLE IF NOT EXISTS autopost_tasks (
   created_at TEXT NOT NULL DEFAULT (datetime('now')),
   updated_at TEXT NOT NULL DEFAULT (datetime('now')),
   FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
-  FOREIGN KEY (account_id) REFERENCES tg_accounts(id) ON DELETE CASCADE
+  FOREIGN KEY (account_id) REFERENCES tg_accounts(id) ON DELETE CASCADE,
+  FOREIGN KEY (template_id) REFERENCES post_templates(id) ON DELETE SET NULL
 );
 
 -- 6. Target Groups (with Health & Auto-Pause Tracking)

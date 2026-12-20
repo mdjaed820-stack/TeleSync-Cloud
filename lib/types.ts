@@ -274,6 +274,8 @@ export interface WorkerBindings {
   CRON_SECRET?: string;
   R2_PREFIX?: string;
   R2_MEDIA_PREFIX?: string;
+  MASTER_R2_BUCKET?: string;
+  DEPLOYMENT_ID?: string;
   GOOGLE_CLIENT_ID?: string;
   GOOGLE_CLIENT_SECRET?: string;
 }

@@ -107,22 +107,22 @@ export default function BillingSection({
             <img
               src={branding.logo_url}
               alt={`${branding.site_name || 'TeleSync Cloud'} logo`}
-              className="h-11 w-11 rounded-xl object-contain bg-[#07080C] border border-[#242838] p-1 shrink-0 mt-0.5"
+              className="h-11 w-11 rounded-xl object-contain bg-[#0b0c12] border border-white/10 p-1 shrink-0 mt-0.5"
             />
           )}
           <div className="space-y-1 min-w-0">
-            <p className="text-xs font-semibold text-cyan-300">
+            <p className="text-xs font-semibold text-indigo-300">
               {branding.site_name || 'TeleSync Cloud'} · Current Subscription
             </p>
             <h2 className="text-lg font-bold text-white">
               {user.plan?.name ?? 'Starter Free'}
               {user.plan && user.plan.price_bdt > 0 && (
-                <span className="ml-2 text-sm font-mono font-semibold text-slate-400 tabular-nums">
+                <span className="ml-2 text-sm font-mono font-semibold text-zinc-400 tabular-nums">
                   ৳{user.plan.price_bdt.toLocaleString()}/mo
                 </span>
               )}
             </h2>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-zinc-400">
               Dedicated Private Workspace · Protected Single-Use Verification powered by TakaPulse
             </p>
           </div>
@@ -166,46 +166,46 @@ export default function BillingSection({
                     <div className="flex items-center justify-between gap-2">
                       <h3 className="text-base font-bold text-white">{plan.name}</h3>
                       {isRecommended && (
-                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-cyan-300">
+                        <span className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-300">
                           <Sparkles className="w-3.5 h-3.5" />
                           Most Popular
                         </span>
                       )}
                     </div>
-                    <p className="text-xs text-slate-400 leading-relaxed">{plan.description}</p>
+                    <p className="text-xs text-zinc-400 leading-relaxed">{plan.description}</p>
                   </div>
 
                   <div className="pt-1">
                     <span className="text-3xl font-bold text-white font-mono tabular-nums">
                       {plan.price_bdt === 0 ? '৳0' : `৳${plan.price_bdt.toLocaleString()}`}
                     </span>
-                    <span className="text-xs text-slate-500 ml-1">/ 30 days</span>
+                    <span className="text-xs text-zinc-500 ml-1">/ 30 days</span>
                   </div>
 
-                  <ul className="space-y-2.5 pt-3 border-t border-[#1F2230] text-xs text-slate-300">
+                  <ul className="space-y-2.5 pt-3 border-t border-white/10 text-xs text-zinc-300">
                     <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <Check className="w-4 h-4 text-indigo-400 shrink-0" />
                       <span className="tabular-nums">
                         Up to <strong className="text-white">{plan.max_accounts}</strong> Telegram
                         account slot{plan.max_accounts === 1 ? '' : 's'}
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <Check className="w-4 h-4 text-indigo-400 shrink-0" />
                       <span className="tabular-nums">
                         Up to <strong className="text-white">{plan.max_tasks}</strong> active
                         auto-post tasks
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <Check className="w-4 h-4 text-indigo-400 shrink-0" />
                       <span className="tabular-nums">
                         Up to <strong className="text-white">{plan.max_groups_per_task}</strong>{' '}
                         destination groups per task
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <Check className="w-4 h-4 text-indigo-400 shrink-0" />
                       <span>
                         Fastest schedule:{' '}
                         <strong className="text-white">
@@ -214,7 +214,7 @@ export default function BillingSection({
                       </span>
                     </li>
                     <li className="flex items-center gap-2">
-                      <Check className="w-4 h-4 text-cyan-400 shrink-0" />
+                      <Check className="w-4 h-4 text-indigo-400 shrink-0" />
                       <span>
                         Personal Phone + OTP Sync:{' '}
                         <strong className="text-white">
@@ -231,10 +231,10 @@ export default function BillingSection({
                   onClick={() => handleCheckout(plan)}
                   className={`w-full h-11 px-4 rounded-xl text-xs font-semibold flex items-center justify-center gap-2 transition-transform active:scale-[0.98] whitespace-nowrap ${
                     isCurrent
-                      ? 'bg-[#161925] border border-[#242838] text-slate-400 cursor-default'
+                      ? 'bg-white/[0.06] border border-white/10 text-zinc-400 cursor-default'
                       : isRecommended
-                        ? 'bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white'
-                        : 'bg-[#1A1E2B] hover:bg-[#23283A] border border-[#2A3044] text-white'
+                        ? 'bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white'
+                        : 'bg-white/[0.06] hover:bg-white/[0.1] border border-white/15 text-white'
                   }`}
                 >
                   <CreditCard className="w-4 h-4" />
@@ -259,17 +259,17 @@ export default function BillingSection({
         <ObsidianCard accent="emerald" className="p-5 sm:p-6 space-y-4">
           <div>
             <h3 className="text-base font-semibold text-white">TakaPulse Billing History</h3>
-            <p className="text-xs text-slate-400">
+            <p className="text-xs text-zinc-400">
               Secure Instant Verification — plans activate automatically once confirmed
             </p>
           </div>
 
           {orders.length === 0 ? (
-            <p className="text-xs text-slate-400 py-4 border-t border-[#1F2230]">
+            <p className="text-xs text-zinc-400 py-4 border-t border-white/10">
               No TakaPulse invoices yet. Choose Growth Pro or Agency Scale above to upgrade anytime.
             </p>
           ) : (
-            <div className="divide-y divide-[#1F2230] border-t border-[#1F2230]">
+            <div className="divide-y divide-white/10 border-t border-white/10">
               {orders.map((ord) => (
                 <div
                   key={ord.id}
@@ -278,11 +278,11 @@ export default function BillingSection({
                   <div className="space-y-0.5 min-w-0">
                     <p className="text-sm font-semibold text-white">
                       {ord.plan_name} ·{' '}
-                      <span className="font-mono tabular-nums text-cyan-300">
+                      <span className="font-mono tabular-nums text-indigo-300">
                         ৳{ord.amount_bdt.toLocaleString()}
                       </span>
                     </p>
-                    <p className="text-xs text-slate-400 font-mono truncate">
+                    <p className="text-xs text-zinc-400 font-mono truncate">
                       Ref {ord.gateway_payment_id} ·{' '}
                       {new Date(ord.created_at).toLocaleDateString()} · {ord.gateway_response_note}
                     </p>
@@ -290,9 +290,9 @@ export default function BillingSection({
 
                   <div className="flex items-center gap-3 shrink-0">
                     {ord.status === 'paid' ? (
-                      <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-300">
-                        <CheckCircle2 className="w-4 h-4" />
-                        Paid & Active
+                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-3 py-1 text-xs font-semibold text-emerald-300 whitespace-nowrap">
+                        <CheckCircle2 className="w-3.5 h-3.5" />
+                        Live · Paid
                       </span>
                     ) : ord.status === 'pending' ? (
                       gatewayConfigured && ord.checkout_url ? (

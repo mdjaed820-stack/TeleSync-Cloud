@@ -24,6 +24,8 @@ function getRuntimeEnv(): WorkerBindings {
     CRON_SECRET: process.env.CRON_SECRET,
     R2_PREFIX: process.env.R2_PREFIX,
     R2_MEDIA_PREFIX: process.env.R2_MEDIA_PREFIX,
+    MASTER_R2_BUCKET: process.env.MASTER_R2_BUCKET,
+    DEPLOYMENT_ID: process.env.DEPLOYMENT_ID,
     GOOGLE_CLIENT_ID: process.env.GOOGLE_CLIENT_ID,
     GOOGLE_CLIENT_SECRET: process.env.GOOGLE_CLIENT_SECRET,
   };

@@ -228,14 +228,14 @@ export default function AccountsSection({
         <ObsidianCard accent="indigo" className="p-5 sm:p-6 space-y-5">
           <div>
             <h2 className="text-base font-semibold text-white">Connect Telegram Slot</h2>
-            <p className="text-xs text-slate-400 mt-0.5 tabular-nums">
+            <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
               Using {accounts.length} of {maxAccounts} slot{maxAccounts === 1 ? '' : 's'} on{' '}
               {user.plan?.name ?? 'Starter Free'}
             </p>
           </div>
 
           {/* Segmented Account Type Selector with smooth indicator */}
-          <div className="grid grid-cols-2 gap-1 p-1 bg-[#07080C] border border-[#1F2230] rounded-xl">
+          <div className="grid grid-cols-2 gap-1 p-1 bg-[#0b0c12] border border-white/10 rounded-xl">
             <button
               type="button"
               onClick={() => {
@@ -243,7 +243,7 @@ export default function AccountsSection({
                 setFeedback(null);
               }}
               className={`relative py-2.5 px-3 min-h-[42px] rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                accountType === 'bot' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                accountType === 'bot' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
               {accountType === 'bot' && (
@@ -253,7 +253,7 @@ export default function AccountsSection({
                   className="absolute inset-0 rounded-lg bg-indigo-600/90 border border-indigo-400/40"
                 />
               )}
-              <Bot className="relative z-10 w-4 h-4 text-cyan-200" />
+              <Bot className="relative z-10 w-4 h-4 text-indigo-200" />
               <span className="relative z-10">Telegram Bot</span>
             </button>
             <button
@@ -263,7 +263,7 @@ export default function AccountsSection({
                 setFeedback(null);
               }}
               className={`relative py-2.5 px-3 min-h-[42px] rounded-lg text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors whitespace-nowrap ${
-                accountType === 'mtproto' ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                accountType === 'mtproto' ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
               }`}
             >
               {accountType === 'mtproto' && (
@@ -273,7 +273,7 @@ export default function AccountsSection({
                   className="absolute inset-0 rounded-lg bg-indigo-600/90 border border-indigo-400/40"
                 />
               )}
-              <Smartphone className="relative z-10 w-4 h-4 text-cyan-200" />
+              <Smartphone className="relative z-10 w-4 h-4 text-indigo-200" />
               <span className="relative z-10">Phone + OTP</span>
             </button>
           </div>
@@ -288,7 +288,7 @@ export default function AccountsSection({
           {accountType === 'bot' ? (
             <form onSubmit={handleConnectBot} className="space-y-4">
               <div className="space-y-1.5">
-                <label htmlFor="slot-label" className="block text-xs font-semibold text-slate-300">
+                <label htmlFor="slot-label" className="block text-xs font-semibold text-zinc-300">
                   Slot Label
                 </label>
                 <input
@@ -298,14 +298,14 @@ export default function AccountsSection({
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                   placeholder="Promo Broadcast Bot"
-                  className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="slot-bot-token"
-                  className="block text-xs font-semibold text-slate-300"
+                  className="block text-xs font-semibold text-zinc-300"
                 >
                   BotFather Token
                 </label>
@@ -316,14 +316,14 @@ export default function AccountsSection({
                   value={botToken}
                   onChange={(e) => setBotToken(e.target.value)}
                   placeholder="7123456789:AAHxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
-                  className="w-full h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="slot-username"
-                  className="block text-xs font-semibold text-slate-300"
+                  className="block text-xs font-semibold text-zinc-300"
                 >
                   Bot Username (optional)
                 </label>
@@ -333,7 +333,7 @@ export default function AccountsSection({
                   value={telegramUsername}
                   onChange={(e) => setTelegramUsername(e.target.value)}
                   placeholder="@my_channel_poster_bot"
-                  className="w-full h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
@@ -353,7 +353,7 @@ export default function AccountsSection({
               <button
                 type="submit"
                 disabled={submitting}
-                className="w-full h-11 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 active:scale-[0.98] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-transform"
+                className="w-full h-11 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 active:scale-[0.98] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-transform"
               >
                 <Plus className="w-4 h-4" />
                 <span>{submitting ? 'Securing & Connecting...' : 'Connect Telegram Bot'}</span>
@@ -361,7 +361,7 @@ export default function AccountsSection({
             </form>
           ) : otpStep === 'phone' ? (
             <form onSubmit={handleRequestOtp} className="space-y-4">
-              <div className="p-3.5 rounded-xl bg-cyan-500/10 border border-cyan-400/25 text-xs text-cyan-200 leading-relaxed">
+              <div className="p-3.5 rounded-xl bg-indigo-500/10 border border-cyan-400/25 text-xs text-indigo-200 leading-relaxed">
                 Sign in directly with your phone number and Telegram OTP — no technical keys or
                 developer setup needed.
               </div>
@@ -369,7 +369,7 @@ export default function AccountsSection({
               <div className="space-y-1.5">
                 <label
                   htmlFor="slot-personal-label"
-                  className="block text-xs font-semibold text-slate-300"
+                  className="block text-xs font-semibold text-zinc-300"
                 >
                   Slot Label
                 </label>
@@ -380,14 +380,14 @@ export default function AccountsSection({
                   value={label}
                   onChange={(e) => setLabel(e.target.value)}
                   placeholder="Main Sales Account"
-                  className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                  className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
                 />
               </div>
 
               <div className="space-y-1.5">
                 <label
                   htmlFor="slot-phone-number"
-                  className="block text-xs font-semibold text-slate-300"
+                  className="block text-xs font-semibold text-zinc-300"
                 >
                   Telegram Phone Number
                 </label>
@@ -398,9 +398,9 @@ export default function AccountsSection({
                   value={phoneNumber}
                   onChange={(e) => setPhoneNumber(e.target.value)}
                   placeholder="+8801712345678"
-                  className="w-full h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                  className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
                 />
-                <p className="text-[11px] text-slate-500">
+                <p className="text-[11px] text-zinc-500">
                   Include country code (e.g. +880, +1, +44). Telegram sends the login code directly
                   to your app.
                 </p>
@@ -422,7 +422,7 @@ export default function AccountsSection({
               <button
                 type="submit"
                 disabled={submitting || !canUsePersonalSync}
-                className="w-full h-11 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 active:scale-[0.98] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-transform"
+                className="w-full h-11 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 active:scale-[0.98] text-white text-sm font-semibold flex items-center justify-center gap-2 transition-transform"
               >
                 <Smartphone className="w-4 h-4" />
                 <span>{submitting ? 'Sending Code...' : 'Send Verification Code'}</span>
@@ -430,10 +430,10 @@ export default function AccountsSection({
             </form>
           ) : (
             <form onSubmit={handleVerifyOtp} className="space-y-4">
-              <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[#07080C] border border-[#242838]">
+              <div className="flex items-center justify-between gap-2 p-3 rounded-xl bg-[#0b0c12] border border-white/10">
                 <div className="min-w-0">
                   <p className="text-xs font-semibold text-white truncate">{label}</p>
-                  <p className="text-[11px] font-mono text-cyan-300 truncate">{phoneNumber}</p>
+                  <p className="text-[11px] font-mono text-indigo-300 truncate">{phoneNumber}</p>
                 </div>
                 <button
                   type="button"
@@ -441,7 +441,7 @@ export default function AccountsSection({
                     resetPersonalOtpFlow();
                     setFeedback(null);
                   }}
-                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-slate-300 hover:text-white hover:bg-white/5 inline-flex items-center gap-1 shrink-0"
+                  className="px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-zinc-300 hover:text-white hover:bg-white/5 inline-flex items-center gap-1 shrink-0"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" />
                   Change
@@ -449,7 +449,7 @@ export default function AccountsSection({
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="slot-otp-code" className="block text-xs font-semibold text-slate-300">
+                <label htmlFor="slot-otp-code" className="block text-xs font-semibold text-zinc-300">
                   Telegram Verification Code (OTP)
                 </label>
                 <input
@@ -460,7 +460,7 @@ export default function AccountsSection({
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/[^0-9]/g, ''))}
                   placeholder="12345"
-                  className="w-full h-11 px-3.5 text-base tracking-[0.25em] font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                  className="w-full h-11 px-3.5 text-base tracking-[0.25em] font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-slate-600 focus:outline-none focus:ring-2 focus:ring-cyan-500"
                 />
               </div>
 
@@ -468,7 +468,7 @@ export default function AccountsSection({
                 <div className="flex items-center justify-between">
                   <label
                     htmlFor="slot-2fa-pass"
-                    className="block text-xs font-semibold text-slate-300"
+                    className="block text-xs font-semibold text-zinc-300"
                   >
                     Two-Step Cloud Password {requires2FA ? '(Required)' : '(Optional)'}
                   </label>
@@ -476,7 +476,7 @@ export default function AccountsSection({
                     <button
                       type="button"
                       onClick={() => setRequires2FA(true)}
-                      className="text-[11px] text-cyan-300 hover:text-cyan-200"
+                      className="text-[11px] text-indigo-300 hover:text-indigo-200"
                     >
                       Have 2FA enabled?
                     </button>
@@ -489,7 +489,7 @@ export default function AccountsSection({
                     value={twoFactorPassword}
                     onChange={(e) => setTwoFactorPassword(e.target.value)}
                     placeholder="Enter your Telegram 2FA password"
-                    className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
+                    className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-cyan-500"
                   />
                 )}
               </div>
@@ -518,8 +518,8 @@ export default function AccountsSection({
             </form>
           )}
 
-          <p className="flex items-center gap-2 text-xs text-slate-400 pt-1">
-            <Lock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+          <p className="flex items-center gap-2 text-xs text-zinc-400 pt-1">
+            <Lock className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
             <span>Protected with Enterprise-Grade Security inside your Dedicated Private Workspace.</span>
           </p>
         </ObsidianCard>
@@ -531,29 +531,29 @@ export default function AccountsSection({
           <div className="flex items-center justify-between gap-4">
             <div>
               <h2 className="text-base font-semibold text-white">Connected Telegram Slots</h2>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className="text-xs text-zinc-400 mt-0.5">
                 All tokens and sessions are encrypted and masked automatically
               </p>
             </div>
-            <span className="h-9 w-9 rounded-xl bg-cyan-500/15 border border-cyan-400/25 text-cyan-300 flex items-center justify-center shrink-0">
+            <span className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0">
               <KeyRound className="w-4 h-4" />
             </span>
           </div>
 
           {accounts.length === 0 ? (
-            <div className="py-10 text-center border-t border-[#1F2230] space-y-2">
-              <p className="text-sm font-semibold text-slate-200">No Telegram accounts linked</p>
-              <p className="text-xs text-slate-400 max-w-sm mx-auto leading-relaxed">
+            <div className="py-10 text-center border-t border-white/10 space-y-2">
+              <p className="text-sm font-semibold text-zinc-200">No Telegram accounts linked</p>
+              <p className="text-xs text-zinc-400 max-w-sm mx-auto leading-relaxed">
                 Connect a Telegram Bot or sign in with your Phone Number + OTP on the left to start
                 automating posts across your channels and groups.
               </p>
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-3 border-t border-[#1F2230] pt-4">
+            <div className="grid grid-cols-1 gap-3 border-t border-white/10 pt-4">
               {accounts.map((acc) => (
                 <div
                   key={acc.id}
-                  className="relative overflow-hidden rounded-xl bg-[#07080C] border border-[#1F2230] hover:border-indigo-400/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-[transform,border-color] duration-200 hover:-translate-y-0.5"
+                  className="relative overflow-hidden rounded-xl bg-[#0b0c12] border border-white/10 hover:border-indigo-400/40 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 transition-[transform,border-color] duration-200 hover:-translate-y-0.5"
                 >
                   <div
                     aria-hidden="true"
@@ -569,7 +569,7 @@ export default function AccountsSection({
                         className={`h-8 w-8 rounded-lg flex items-center justify-center shrink-0 ${
                           acc.account_type === 'bot'
                             ? 'bg-indigo-500/15 border border-indigo-400/25 text-indigo-300'
-                            : 'bg-cyan-500/15 border border-cyan-400/25 text-cyan-300'
+                            : 'bg-indigo-500/15 border border-indigo-400/25 text-indigo-300'
                         }`}
                       >
                         {acc.account_type === 'bot' ? (
@@ -580,7 +580,7 @@ export default function AccountsSection({
                       </span>
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-white truncate">{acc.label}</p>
-                        <p className="text-xs text-slate-400 font-mono truncate">
+                        <p className="text-xs text-zinc-400 font-mono truncate">
                           {acc.account_type === 'bot' ? 'Telegram Bot' : 'Personal Account'} ·{' '}
                           {acc.telegram_username || acc.phone_masked || 'Verified Slot'} ·{' '}
                           {acc.credential_preview}
@@ -606,7 +606,7 @@ export default function AccountsSection({
                         }
                       />
                       {acc.last_checked_at && (
-                        <span className="text-[11px] text-slate-500 tabular-nums">
+                        <span className="text-[11px] text-zinc-500 tabular-nums">
                           · Verified{' '}
                           {new Date(acc.last_checked_at).toLocaleTimeString([], {
                             hour: '2-digit',
@@ -623,10 +623,10 @@ export default function AccountsSection({
                       onClick={() => handleVerifySlot(acc.id)}
                       disabled={verifyingId === acc.id}
                       aria-label={`Verify ${acc.label}`}
-                      className="px-3.5 py-2 min-h-[40px] rounded-xl border border-[#242838] bg-[#0E0F14] hover:bg-white/5 text-xs font-semibold text-slate-200 flex items-center gap-1.5 transition-colors active:scale-[0.98] whitespace-nowrap"
+                      className="px-3.5 py-2 min-h-[40px] rounded-xl border border-white/10 bg-[#0f111a] hover:bg-white/5 text-xs font-semibold text-zinc-200 flex items-center gap-1.5 transition-colors active:scale-[0.98] whitespace-nowrap"
                     >
                       <RefreshCw
-                        className={`w-3.5 h-3.5 text-cyan-400 ${
+                        className={`w-3.5 h-3.5 text-indigo-400 ${
                           verifyingId === acc.id ? 'animate-spin' : ''
                         }`}
                       />
@@ -637,7 +637,7 @@ export default function AccountsSection({
                       onClick={() => handleDelete(acc.id)}
                       disabled={deletingId === acc.id}
                       aria-label={`Remove ${acc.label}`}
-                      className="p-2 min-h-[40px] min-w-[40px] rounded-xl border border-[#242838] bg-[#0E0F14] hover:border-rose-500/40 hover:bg-rose-500/10 text-slate-400 hover:text-rose-300 flex items-center justify-center transition-colors active:scale-[0.98]"
+                      className="p-2 min-h-[40px] min-w-[40px] rounded-xl border border-white/10 bg-[#0f111a] hover:border-rose-500/40 hover:bg-rose-500/10 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition-colors active:scale-[0.98]"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>

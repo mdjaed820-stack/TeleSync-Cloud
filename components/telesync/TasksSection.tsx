@@ -428,7 +428,7 @@ export default function TasksSection({
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-white">Auto-Post Schedules</h2>
-          <p className="text-xs text-slate-400 tabular-nums mt-0.5">
+          <p className="text-xs text-zinc-400 tabular-nums mt-0.5">
             {tasks.length} of {user.plan?.max_tasks ?? 2} tasks configured on{' '}
             {user.plan?.name ?? 'Starter Free'}
           </p>
@@ -436,7 +436,7 @@ export default function TasksSection({
         <button
           type="button"
           onClick={handleOpenNewDrawer}
-          className="px-4 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 active:scale-[0.98] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-transform whitespace-nowrap shrink-0"
+          className="px-4 py-2.5 min-h-[44px] rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.98] text-white text-xs font-semibold flex items-center justify-center gap-2 transition-transform whitespace-nowrap shrink-0"
         >
           <Plus className="w-4 h-4" />
           Create Auto-Post Task
@@ -460,7 +460,7 @@ export default function TasksSection({
       {tasks.length === 0 ? (
         <ObsidianCard accent="indigo" className="p-10 text-center space-y-3">
           <p className="text-sm font-semibold text-white">No auto-post tasks configured</p>
-          <p className="text-xs text-slate-400 max-w-md mx-auto leading-relaxed">
+          <p className="text-xs text-zinc-400 max-w-md mx-auto leading-relaxed">
             Set up Smart Quiet Hours, preview randomized Spintax posts live, attach saved templates,
             and monitor every destination group’s delivery health automatically.
           </p>
@@ -511,7 +511,7 @@ export default function TasksSection({
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                     <div className="flex items-start gap-3 min-w-0">
-                      <span className="h-10 w-10 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-cyan-300 flex items-center justify-center shrink-0 mt-0.5">
+                      <span className="h-10 w-10 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0 mt-0.5">
                         <Repeat className="w-4 h-4" />
                       </span>
                       <div className="min-w-0 space-y-1.5">
@@ -539,9 +539,9 @@ export default function TasksSection({
                           />
                         </div>
 
-                        <p className="text-xs text-slate-400 tabular-nums leading-relaxed">
+                        <p className="text-xs text-zinc-400 tabular-nums leading-relaxed">
                           {task.account_label} · Source:{' '}
-                          <span className="font-mono text-slate-200">
+                          <span className="font-mono text-zinc-200">
                             {task.source_type === 'saved_messages'
                               ? 'Saved Messages'
                               : task.source_ref}
@@ -552,8 +552,8 @@ export default function TasksSection({
                           {task.sandbox_mode === 1 ? ' · Safe Dry-Run' : ''}
                         </p>
 
-                        <p className="text-xs text-slate-400 flex flex-wrap items-center gap-1.5 tabular-nums">
-                          <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                        <p className="text-xs text-zinc-400 flex flex-wrap items-center gap-1.5 tabular-nums">
+                          <Clock className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
                           <span>Window: {windowText}</span>
                           <span>·</span>
                           <span>
@@ -562,7 +562,7 @@ export default function TasksSection({
                               : (task.active_days || []).map((d) => WEEKDAY_LABELS[d]).join(', ')}
                           </span>
                           <span>·</span>
-                          <span className="font-mono text-slate-300">
+                          <span className="font-mono text-zinc-300">
                             {task.total_sent} sent · {task.total_failed} failed
                           </span>
                         </p>
@@ -585,7 +585,7 @@ export default function TasksSection({
                         type="button"
                         onClick={() => handleOpenEditDrawer(task)}
                         aria-label={`Edit ${task.name}`}
-                        className="px-3 py-2 min-h-[40px] rounded-xl border border-[#242838] bg-[#07080C] hover:bg-white/5 active:scale-[0.98] text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                        className="px-3 py-2 min-h-[40px] rounded-xl border border-white/10 bg-[#0b0c12] hover:bg-white/5 active:scale-[0.98] text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
                       >
                         <Edit3 className="w-3.5 h-3.5" />
                         Edit
@@ -595,7 +595,7 @@ export default function TasksSection({
                         onClick={() => handleToggle(task)}
                         disabled={togglingId === task.id}
                         aria-label={`${task.status === 'active' ? 'Pause' : 'Resume'} ${task.name}`}
-                        className="px-3 py-2 min-h-[40px] rounded-xl border border-[#242838] bg-[#07080C] hover:bg-white/5 active:scale-[0.98] text-slate-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                        className="px-3 py-2 min-h-[40px] rounded-xl border border-white/10 bg-[#0b0c12] hover:bg-white/5 active:scale-[0.98] text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
                       >
                         {task.status === 'active' ? (
                           <>
@@ -613,7 +613,7 @@ export default function TasksSection({
                         type="button"
                         onClick={() => handleDelete(task)}
                         aria-label={`Delete ${task.name}`}
-                        className="p-2 min-h-[40px] min-w-[40px] rounded-xl border border-[#242838] bg-[#07080C] hover:border-rose-500/40 hover:bg-rose-500/10 text-slate-400 hover:text-rose-300 flex items-center justify-center transition-colors active:scale-[0.98]"
+                        className="p-2 min-h-[40px] min-w-[40px] rounded-xl border border-white/10 bg-[#0b0c12] hover:border-rose-500/40 hover:bg-rose-500/10 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition-colors active:scale-[0.98]"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -621,12 +621,12 @@ export default function TasksSection({
                   </div>
 
                   {/* Target Group Health & Auto-Pause Section */}
-                  <div className="pt-3.5 border-t border-[#1F2230] space-y-2.5">
+                  <div className="pt-3.5 border-t border-white/10 space-y-2.5">
                     <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className="font-semibold text-slate-200">
+                      <span className="font-semibold text-zinc-200">
                         Destination Group Health ({task.groups.length})
                       </span>
-                      <span className="text-[11px] text-slate-500">
+                      <span className="text-[11px] text-zinc-500">
                         Auto-pauses failing targets after consecutive errors
                       </span>
                     </div>
@@ -640,7 +640,7 @@ export default function TasksSection({
                         return (
                           <div
                             key={grp.id}
-                            className="relative overflow-hidden rounded-xl bg-[#07080C] border border-[#1F2230] px-3.5 py-3 space-y-2"
+                            className="relative overflow-hidden rounded-xl bg-[#0b0c12] border border-white/10 px-3.5 py-3 space-y-2"
                           >
                             <div
                               aria-hidden="true"
@@ -657,7 +657,7 @@ export default function TasksSection({
                                 <p className="text-xs font-semibold text-white truncate">
                                   {grp.title}
                                 </p>
-                                <p className="font-mono text-[11px] text-slate-500 truncate">
+                                <p className="font-mono text-[11px] text-zinc-500 truncate">
                                   {grp.chat_id}
                                 </p>
                               </div>
@@ -698,7 +698,7 @@ export default function TasksSection({
                             </div>
 
                             {grp.last_error_tip && (
-                              <p className="text-[11px] text-slate-300 bg-[#0E0F14] border border-[#1F2230] rounded-lg px-2.5 py-1.5 leading-relaxed">
+                              <p className="text-[11px] text-zinc-300 bg-[#0f111a] border border-white/10 rounded-lg px-2.5 py-1.5 leading-relaxed">
                                 Tip: {grp.last_error_tip}
                               </p>
                             )}
@@ -739,14 +739,14 @@ export default function TasksSection({
               animate={{ x: 0 }}
               exit={{ x: '100%' }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 w-full max-w-4xl h-full bg-[#0A0B10] border-l border-[#1F2230] flex flex-col overflow-hidden"
+              className="relative z-10 w-full max-w-4xl h-full bg-[#0A0B10] border-l border-white/10 flex flex-col overflow-hidden"
             >
-              <div className="px-5 py-4 border-b border-[#1F2230] flex items-center justify-between gap-4 bg-[#07080C]">
+              <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-4 bg-[#0b0c12]">
                 <div>
                   <h2 id="task-drawer-heading" className="text-base font-bold text-white">
                     {editingTaskId ? 'Edit Auto-Post Task' : 'Create Auto-Post Task'}
                   </h2>
-                  <p className="text-xs text-slate-400">
+                  <p className="text-xs text-zinc-400">
                     Configure Quiet Hours, saved templates, live Spintax preview, and target groups
                   </p>
                 </div>
@@ -754,7 +754,7 @@ export default function TasksSection({
                   type="button"
                   onClick={onCloseCreateModal}
                   aria-label="Close drawer"
-                  className="p-2 min-h-[40px] min-w-[40px] rounded-xl text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center"
+                  className="p-2 min-h-[40px] min-w-[40px] rounded-xl text-zinc-400 hover:text-white hover:bg-white/5 flex items-center justify-center"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -773,14 +773,14 @@ export default function TasksSection({
                         htmlFor="drawer-template-picker"
                         className="flex items-center gap-1.5 text-xs font-semibold text-indigo-200"
                       >
-                        <Bookmark className="w-3.5 h-3.5 text-cyan-300" />
+                        <Bookmark className="w-3.5 h-3.5 text-indigo-300" />
                         Load from Saved Templates (1-Click)
                       </label>
                       <select
                         id="drawer-template-picker"
                         value={templateId}
                         onChange={(e) => handleApplyTemplateSelect(e.target.value)}
-                        className="w-full h-10 px-3 text-xs bg-[#07080C] border border-[#242838] text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        className="w-full h-10 px-3 text-xs bg-[#0b0c12] border border-white/10 text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       >
                         <option value="">Write custom post message...</option>
                         {templates.map((tpl) => (
@@ -795,7 +795,7 @@ export default function TasksSection({
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <label htmlFor="task-name" className="block text-xs font-semibold text-slate-300">
+                      <label htmlFor="task-name" className="block text-xs font-semibold text-zinc-300">
                         Task Name
                       </label>
                       <input
@@ -805,14 +805,14 @@ export default function TasksSection({
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         placeholder="Daily Offers Broadcast"
-                        className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
                     </div>
 
                     <div className="space-y-1.5">
                       <label
                         htmlFor="task-account"
-                        className="block text-xs font-semibold text-slate-300"
+                        className="block text-xs font-semibold text-zinc-300"
                       >
                         Connected Account Slot
                       </label>
@@ -821,7 +821,7 @@ export default function TasksSection({
                         required
                         value={selectedAccountId}
                         onChange={(e) => setAccountId(e.target.value)}
-                        className="w-full h-11 px-3 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        className="w-full h-11 px-3 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       >
                         {accounts.length === 0 ? (
                           <option value="">No accounts connected yet</option>
@@ -841,7 +841,7 @@ export default function TasksSection({
                     <div className="space-y-1.5">
                       <label
                         htmlFor="task-source-type"
-                        className="block text-xs font-semibold text-slate-300"
+                        className="block text-xs font-semibold text-zinc-300"
                       >
                         Source Type
                       </label>
@@ -849,7 +849,7 @@ export default function TasksSection({
                         id="task-source-type"
                         value={sourceType}
                         onChange={(e) => setSourceType(e.target.value as SourceType)}
-                        className="w-full h-11 px-3 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        className="w-full h-11 px-3 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       >
                         <option value="channel">Channel</option>
                         <option value="bot">Bot Chat</option>
@@ -860,7 +860,7 @@ export default function TasksSection({
                     <div className="space-y-1.5">
                       <label
                         htmlFor="task-source-ref"
-                        className="block text-xs font-semibold text-slate-300"
+                        className="block text-xs font-semibold text-zinc-300"
                       >
                         Source Chat / Channel
                       </label>
@@ -872,14 +872,14 @@ export default function TasksSection({
                         value={sourceType === 'saved_messages' ? 'Saved Messages (me)' : sourceRef}
                         onChange={(e) => setSourceRef(e.target.value)}
                         placeholder="@source_channel"
-                        className="w-full h-11 px-3 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white disabled:opacity-50"
+                        className="w-full h-11 px-3 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white disabled:opacity-50"
                       />
                     </div>
 
                     <div className="space-y-1.5">
                       <label
                         htmlFor="task-msg-id"
-                        className="block text-xs font-semibold text-slate-300"
+                        className="block text-xs font-semibold text-zinc-300"
                       >
                         Message ID (opt)
                       </label>
@@ -890,7 +890,7 @@ export default function TasksSection({
                         value={sourceMessageId}
                         onChange={(e) => setSourceMessageId(e.target.value)}
                         placeholder="142"
-                        className="w-full h-11 px-3 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white"
+                        className="w-full h-11 px-3 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white"
                       />
                     </div>
                   </div>
@@ -898,17 +898,17 @@ export default function TasksSection({
                   {/* Delivery Mode & Posting Interval */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="space-y-1.5">
-                      <span className="block text-xs font-semibold text-slate-300">
+                      <span className="block text-xs font-semibold text-zinc-300">
                         Delivery Mode
                       </span>
-                      <div className="grid grid-cols-2 gap-1 p-1 bg-[#07080C] border border-[#1F2230] rounded-xl">
+                      <div className="grid grid-cols-2 gap-1 p-1 bg-[#0b0c12] border border-white/10 rounded-xl">
                         <button
                           type="button"
                           onClick={() => setMode('copy')}
                           className={`py-2 px-2 min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
                             mode === 'copy'
                               ? 'bg-indigo-600 text-white'
-                              : 'text-slate-400 hover:text-white'
+                              : 'text-zinc-400 hover:text-white'
                           }`}
                         >
                           Copy (Clean)
@@ -919,7 +919,7 @@ export default function TasksSection({
                           className={`py-2 px-2 min-h-[40px] rounded-lg text-xs font-semibold transition-colors ${
                             mode === 'forward'
                               ? 'bg-indigo-600 text-white'
-                              : 'text-slate-400 hover:text-white'
+                              : 'text-zinc-400 hover:text-white'
                           }`}
                         >
                           Forward (Tag)
@@ -928,10 +928,10 @@ export default function TasksSection({
                     </div>
 
                     <div className="space-y-1.5">
-                      <span className="block text-xs font-semibold text-slate-300">
+                      <span className="block text-xs font-semibold text-zinc-300">
                         Posting Interval
                       </span>
-                      <div className="grid grid-cols-6 gap-1 p-1 bg-[#07080C] border border-[#1F2230] rounded-xl">
+                      <div className="grid grid-cols-6 gap-1 p-1 bg-[#0b0c12] border border-white/10 rounded-xl">
                         {INTERVAL_OPTIONS.map((opt) => {
                           const locked = opt.minutes < minAllowedInterval;
                           return (
@@ -945,7 +945,7 @@ export default function TasksSection({
                                   ? 'bg-indigo-600 text-white'
                                   : locked
                                     ? 'text-slate-600 cursor-not-allowed'
-                                    : 'text-slate-300 hover:bg-white/5'
+                                    : 'text-zinc-300 hover:bg-white/5'
                               }`}
                             >
                               {opt.label}
@@ -957,20 +957,20 @@ export default function TasksSection({
                   </div>
 
                   {/* Smart Quiet Hours & Schedule Window */}
-                  <div className="p-4 rounded-xl border border-[#1F2230] bg-[#07080C] space-y-3.5">
+                  <div className="p-4 rounded-xl border border-white/10 bg-[#0b0c12] space-y-3.5">
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <Clock className="w-4 h-4 text-cyan-400" />
+                        <Clock className="w-4 h-4 text-indigo-400" />
                         <span className="text-xs font-bold text-white">
                           Smart Quiet Hours & Active Days
                         </span>
                       </div>
-                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-300 cursor-pointer">
+                      <label className="inline-flex items-center gap-2 text-xs font-semibold text-zinc-300 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={quietHoursEnabled}
                           onChange={(e) => setQuietHoursEnabled(e.target.checked)}
-                          className="h-4 w-4 rounded border-[#2A3044] bg-[#0E0F14] text-indigo-500"
+                          className="h-4 w-4 rounded border-white/15 bg-[#0f111a] text-indigo-500"
                         />
                         <span>Enabled</span>
                       </label>
@@ -980,29 +980,29 @@ export default function TasksSection({
                       <>
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                           <label className="space-y-1 text-xs">
-                            <span className="font-semibold text-slate-400">Start Time</span>
+                            <span className="font-semibold text-zinc-400">Start Time</span>
                             <input
                               type="time"
                               value={activeStartTime}
                               onChange={(e) => setActiveStartTime(e.target.value)}
-                              className="w-full h-10 px-2.5 bg-[#0E0F14] text-white font-mono border border-[#242838] rounded-xl"
+                              className="w-full h-10 px-2.5 bg-[#0f111a] text-white font-mono border border-white/10 rounded-xl"
                             />
                           </label>
                           <label className="space-y-1 text-xs">
-                            <span className="font-semibold text-slate-400">End Time</span>
+                            <span className="font-semibold text-zinc-400">End Time</span>
                             <input
                               type="time"
                               value={activeEndTime}
                               onChange={(e) => setActiveEndTime(e.target.value)}
-                              className="w-full h-10 px-2.5 bg-[#0E0F14] text-white font-mono border border-[#242838] rounded-xl"
+                              className="w-full h-10 px-2.5 bg-[#0f111a] text-white font-mono border border-white/10 rounded-xl"
                             />
                           </label>
                           <label className="col-span-2 sm:col-span-1 space-y-1 text-xs">
-                            <span className="font-semibold text-slate-400">Timezone</span>
+                            <span className="font-semibold text-zinc-400">Timezone</span>
                             <select
                               value={scheduleTimezone}
                               onChange={(e) => setScheduleTimezone(e.target.value)}
-                              className="w-full h-10 px-2 bg-[#0E0F14] text-white border border-[#242838] rounded-xl text-xs"
+                              className="w-full h-10 px-2 bg-[#0f111a] text-white border border-white/10 rounded-xl text-xs"
                             >
                               {TIMEZONE_OPTIONS.map((tz) => (
                                 <option key={tz.value} value={tz.value}>
@@ -1014,7 +1014,7 @@ export default function TasksSection({
                         </div>
 
                         <div className="space-y-1.5">
-                          <span className="block text-[11px] font-semibold text-slate-400">
+                          <span className="block text-[11px] font-semibold text-zinc-400">
                             Active Days of Week
                           </span>
                           <div className="grid grid-cols-7 gap-1">
@@ -1028,7 +1028,7 @@ export default function TasksSection({
                                   className={`h-9 rounded-lg text-xs font-semibold transition-colors ${
                                     selected
                                       ? 'bg-indigo-600 text-white'
-                                      : 'bg-[#0E0F14] border border-[#242838] text-slate-400 hover:text-white'
+                                      : 'bg-[#0f111a] border border-white/10 text-zinc-400 hover:text-white'
                                   }`}
                                 >
                                   {WEEKDAY_LABELS[day]}
@@ -1046,7 +1046,7 @@ export default function TasksSection({
                     <div className="space-y-1.5">
                       <label
                         htmlFor="task-template"
-                        className="block text-xs font-semibold text-slate-300"
+                        className="block text-xs font-semibold text-zinc-300"
                       >
                         Message / Caption with Spintax
                       </label>
@@ -1056,7 +1056,7 @@ export default function TasksSection({
                         value={messageTemplate}
                         onChange={(e) => setMessageTemplate(e.target.value)}
                         placeholder="{Hi|Hello|Hey} team! Check out today's {latest|fresh} update."
-                        className="w-full p-3 text-sm font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                        className="w-full p-3 text-sm font-mono bg-[#0b0c12] border border-white/10 text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
                     </div>
 
@@ -1064,7 +1064,7 @@ export default function TasksSection({
                       <div className="space-y-1">
                         <label
                           htmlFor="task-media-type"
-                          className="block text-xs font-semibold text-slate-300"
+                          className="block text-xs font-semibold text-zinc-300"
                         >
                           Media Format
                         </label>
@@ -1072,7 +1072,7 @@ export default function TasksSection({
                           id="task-media-type"
                           value={mediaType}
                           onChange={(e) => setMediaType(e.target.value as MediaType)}
-                          className="w-full h-10 px-2.5 text-xs bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                          className="w-full h-10 px-2.5 text-xs bg-[#0b0c12] border border-white/10 text-white rounded-xl"
                         >
                           <option value="none">Text Only</option>
                           <option value="photo">Photo</option>
@@ -1083,7 +1083,7 @@ export default function TasksSection({
                       <div className="sm:col-span-2 space-y-1">
                         <label
                           htmlFor="task-media-url"
-                          className="block text-xs font-semibold text-slate-300"
+                          className="block text-xs font-semibold text-zinc-300"
                         >
                           Media URL (optional)
                         </label>
@@ -1094,14 +1094,14 @@ export default function TasksSection({
                           value={mediaUrl}
                           onChange={(e) => setMediaUrl(e.target.value)}
                           placeholder="https://cdn.example.com/offer.jpg"
-                          className="w-full h-10 px-3 text-xs font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl disabled:opacity-40"
+                          className="w-full h-10 px-3 text-xs font-mono bg-[#0b0c12] border border-white/10 text-white rounded-xl disabled:opacity-40"
                         />
                       </div>
                     </div>
 
                     {/* Inline Buttons */}
                     <div className="space-y-2">
-                      <span className="block text-xs font-semibold text-slate-300">
+                      <span className="block text-xs font-semibold text-zinc-300">
                         Inline Link Buttons ({buttons.length} / 6)
                       </span>
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -1110,19 +1110,19 @@ export default function TasksSection({
                           value={btnLabel}
                           onChange={(e) => setBtnLabel(e.target.value)}
                           placeholder="Button label"
-                          className="sm:col-span-5 h-9 px-3 text-xs bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                          className="sm:col-span-5 h-9 px-3 text-xs bg-[#0b0c12] border border-white/10 text-white rounded-xl"
                         />
                         <input
                           type="url"
                           value={btnUrl}
                           onChange={(e) => setBtnUrl(e.target.value)}
                           placeholder="https://..."
-                          className="sm:col-span-5 h-9 px-3 text-xs font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                          className="sm:col-span-5 h-9 px-3 text-xs font-mono bg-[#0b0c12] border border-white/10 text-white rounded-xl"
                         />
                         <button
                           type="button"
                           onClick={handleAddButton}
-                          className="sm:col-span-2 h-9 px-2.5 rounded-xl bg-[#1A1E2B] hover:bg-[#23283A] border border-[#2A3044] text-white text-xs font-semibold"
+                          className="sm:col-span-2 h-9 px-2.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/15 text-white text-xs font-semibold"
                         >
                           Add
                         </button>
@@ -1132,7 +1132,7 @@ export default function TasksSection({
                           {buttons.map((b, i) => (
                             <div
                               key={`${b.label}-${i}`}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#151822] border border-[#242838] text-xs text-slate-200"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.06] border border-white/10 text-xs text-zinc-200"
                             >
                               <span>{b.label}</span>
                               <button
@@ -1141,7 +1141,7 @@ export default function TasksSection({
                                 onClick={() =>
                                   setButtons((prev) => prev.filter((_, idx) => idx !== i))
                                 }
-                                className="text-slate-400 hover:text-rose-400"
+                                className="text-zinc-400 hover:text-rose-400"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
@@ -1154,7 +1154,7 @@ export default function TasksSection({
 
                   {/* Target Destination Groups */}
                   <div className="space-y-2">
-                    <span className="block text-xs font-semibold text-slate-300">
+                    <span className="block text-xs font-semibold text-zinc-300">
                       Destination Groups ({groups.length} / {maxGroups})
                     </span>
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -1163,40 +1163,40 @@ export default function TasksSection({
                         value={groupChatId}
                         onChange={(e) => setGroupChatId(e.target.value)}
                         placeholder="@target_group or -100..."
-                        className="sm:col-span-5 h-10 px-3 text-xs font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                        className="sm:col-span-5 h-10 px-3 text-xs font-mono bg-[#0b0c12] border border-white/10 text-white rounded-xl"
                       />
                       <input
                         type="text"
                         value={groupTitle}
                         onChange={(e) => setGroupTitle(e.target.value)}
                         placeholder="Group display name"
-                        className="sm:col-span-5 h-10 px-3 text-xs bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                        className="sm:col-span-5 h-10 px-3 text-xs bg-[#0b0c12] border border-white/10 text-white rounded-xl"
                       />
                       <button
                         type="button"
                         onClick={handleAddGroup}
-                        className="sm:col-span-2 h-10 px-3 rounded-xl bg-[#1A1E2B] hover:bg-[#23283A] border border-[#2A3044] text-white text-xs font-semibold"
+                        className="sm:col-span-2 h-10 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/15 text-white text-xs font-semibold"
                       >
                         Add
                       </button>
                     </div>
 
                     {groups.length > 0 && (
-                      <div className="divide-y divide-[#1F2230] border border-[#1F2230] bg-[#07080C] rounded-xl">
+                      <div className="divide-y divide-white/10 border border-white/10 bg-[#0b0c12] rounded-xl">
                         {groups.map((grp, idx) => (
                           <div
                             key={`${grp.chatId}-${idx}`}
                             className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
                           >
                             <div className="min-w-0 truncate">
-                              <span className="font-semibold text-slate-200">{grp.title}</span>{' '}
-                              <span className="font-mono text-slate-500">({grp.chatId})</span>
+                              <span className="font-semibold text-zinc-200">{grp.title}</span>{' '}
+                              <span className="font-mono text-zinc-500">({grp.chatId})</span>
                             </div>
                             <button
                               type="button"
                               onClick={() => setGroups((prev) => prev.filter((_, i) => i !== idx))}
                               aria-label={`Remove ${grp.title}`}
-                              className="text-slate-400 hover:text-rose-400 p-1"
+                              className="text-zinc-400 hover:text-rose-400 p-1"
                             >
                               <X className="w-4 h-4" />
                             </button>
@@ -1209,39 +1209,39 @@ export default function TasksSection({
                   {/* Anti-Ban Random Delay & Safety Toggles */}
                   <div className="grid grid-cols-2 gap-4">
                     <label className="space-y-1 text-xs">
-                      <span className="font-semibold text-slate-300">Anti-Ban Min Delay (sec)</span>
+                      <span className="font-semibold text-zinc-300">Anti-Ban Min Delay (sec)</span>
                       <input
                         type="number"
                         min={0}
                         max={180}
                         value={antiBanMinSec}
                         onChange={(e) => setAntiBanMinSec(Number(e.target.value))}
-                        className="w-full h-10 px-3 font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                        className="w-full h-10 px-3 font-mono bg-[#0b0c12] border border-white/10 text-white rounded-xl"
                       />
                     </label>
                     <label className="space-y-1 text-xs">
-                      <span className="font-semibold text-slate-300">Anti-Ban Max Delay (sec)</span>
+                      <span className="font-semibold text-zinc-300">Anti-Ban Max Delay (sec)</span>
                       <input
                         type="number"
                         min={0}
                         max={300}
                         value={antiBanMaxSec}
                         onChange={(e) => setAntiBanMaxSec(Number(e.target.value))}
-                        className="w-full h-10 px-3 font-mono bg-[#07080C] border border-[#242838] text-white rounded-xl"
+                        className="w-full h-10 px-3 font-mono bg-[#0b0c12] border border-white/10 text-white rounded-xl"
                       />
                     </label>
                   </div>
 
-                  <div className="space-y-2.5 text-xs text-slate-400">
+                  <div className="space-y-2.5 text-xs text-zinc-400">
                     <label className="flex items-start gap-2.5 cursor-pointer">
                       <input
                         type="checkbox"
                         checked={spintaxEnabled}
                         onChange={(e) => setSpintaxEnabled(e.target.checked)}
-                        className="mt-0.5 h-4 w-4 rounded border-[#2A3044] bg-[#07080C] text-indigo-500"
+                        className="mt-0.5 h-4 w-4 rounded border-white/15 bg-[#0b0c12] text-indigo-500"
                       />
                       <span>
-                        <strong className="text-slate-200">Enable Spintax Engine</strong> —
+                        <strong className="text-zinc-200">Enable Spintax Engine</strong> —
                         randomize {'{Option A|Option B}'} text per group
                       </span>
                     </label>
@@ -1250,10 +1250,10 @@ export default function TasksSection({
                         type="checkbox"
                         checked={floodWaitPause}
                         onChange={(e) => setFloodWaitPause(e.target.checked)}
-                        className="mt-0.5 h-4 w-4 rounded border-[#2A3044] bg-[#07080C] text-indigo-500"
+                        className="mt-0.5 h-4 w-4 rounded border-white/15 bg-[#0b0c12] text-indigo-500"
                       />
                       <span>
-                        <strong className="text-slate-200">Auto-Pause on Flood-Wait</strong> —
+                        <strong className="text-zinc-200">Auto-Pause on Flood-Wait</strong> —
                         pause schedule cleanly if Telegram requests a cooldown
                       </span>
                     </label>
@@ -1262,10 +1262,10 @@ export default function TasksSection({
                         type="checkbox"
                         checked={sandboxMode}
                         onChange={(e) => setSandboxMode(e.target.checked)}
-                        className="mt-0.5 h-4 w-4 rounded border-[#2A3044] bg-[#07080C] text-indigo-500"
+                        className="mt-0.5 h-4 w-4 rounded border-white/15 bg-[#0b0c12] text-indigo-500"
                       />
                       <span>
-                        <strong className="text-slate-200">Safe Dry-Run Mode</strong> — verify
+                        <strong className="text-zinc-200">Safe Dry-Run Mode</strong> — verify
                         Spintax, Quiet Hours, and group health safely without public posting
                       </span>
                     </label>
@@ -1289,14 +1289,14 @@ export default function TasksSection({
                     <button
                       type="button"
                       onClick={onCloseCreateModal}
-                      className="h-11 px-4 rounded-xl border border-[#242838] text-xs font-semibold text-slate-300 hover:bg-white/5"
+                      className="h-11 px-4 rounded-xl border border-white/10 text-xs font-semibold text-zinc-300 hover:bg-white/5"
                     >
                       Cancel
                     </button>
                     <button
                       type="submit"
                       disabled={submitting || accounts.length === 0}
-                      className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 active:scale-[0.98] text-white text-xs font-semibold transition-transform"
+                      className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 active:scale-[0.98] text-white text-xs font-semibold transition-transform"
                     >
                       {submitting
                         ? 'Saving...'

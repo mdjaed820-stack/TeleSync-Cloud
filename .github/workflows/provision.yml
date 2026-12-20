@@ -1,0 +1,209 @@
+name: Provision & Deploy Site
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_id:
+        description: Deployment ID to provision
+        required: true
+        type: string
+      job_token:
+        description: Short-lived dispatch job token
+        required: true
+        type: string
+      callback_url:
+        description: Dynamic Master Panel base URL (no trailing slash)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Fetch & Mask Deploy Context
+        id: context
+        env:
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          JOB_TOKEN: ${{ inputs.job_token }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+        run: |
+          set -euo pipefail
+          BASE_URL="${CALLBACK_URL%/}"
+          PAYLOAD=$(node -e 'process.stdout.write(JSON.stringify({ deployment_id: process.env.DEPLOYMENT_ID, job_token: process.env.JOB_TOKEN }))')
+
+          HTTP_CODE=$(curl -sS -o /tmp/deploy-context.json -w "%{http_code}" \
+            -X POST "${BASE_URL}/api/internal/deploy-context" \
+            -H "Content-Type: application/json" \
+            --data "$PAYLOAD")
+
+          if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+            echo "STEP_ERROR=Failed to fetch deploy context (HTTP ${HTTP_CODE})" >> "$GITHUB_ENV"
+            cat /tmp/deploy-context.json >&2 || true
+            exit 1
+          fi
+
+          node -e '
+            const fs = require("fs");
+            const data = JSON.parse(fs.readFileSync("/tmp/deploy-context.json", "utf8"));
+            const ctx = data.context || data.data || data;
+
+            const cfApiToken = String(ctx.cf_api_token || "").trim();
+            const cfAccountId = String(ctx.cf_account_id || "").trim();
+            const adminSetupToken = String(ctx.admin_setup_token || "").trim();
+            const workerName = String(ctx.worker_name || "").trim();
+            const customDomain = String(ctx.custom_domain || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+            const d1Name = String(ctx.d1_database_name || ctx.d1_name || `${workerName}-db`).trim();
+            const d1Id = String(ctx.d1_database_id || "").trim();
+            const r2Prefix = String(ctx.r2_prefix || ctx.r2_media_prefix || workerName).trim();
+            const masterR2Bucket = String(ctx.master_r2_bucket || "").trim();
+
+            if (!cfApiToken || !cfAccountId || !workerName || !customDomain) {
+              console.error("Missing required deployment context fields.");
+              process.exit(1);
+            }
+
+            if (cfApiToken) console.log(`::add-mask::${cfApiToken}`);
+            if (cfAccountId) console.log(`::add-mask::${cfAccountId}`);
+            if (adminSetupToken) console.log(`::add-mask::${adminSetupToken}`);
+
+            const envLines = [
+              `CLOUDFLARE_API_TOKEN=${cfApiToken}`,
+              `CLOUDFLARE_ACCOUNT_ID=${cfAccountId}`,
+              `ADMIN_SETUP_TOKEN=${adminSetupToken}`,
+              `WORKER_NAME=${workerName}`,
+              `CUSTOM_DOMAIN=${customDomain}`,
+              `D1_NAME=${d1Name}`,
+              `D1_DATABASE_ID=${d1Id}`,
+              `R2_PREFIX=${r2Prefix}`,
+              `MASTER_R2_BUCKET=${masterR2Bucket}`,
+              `CALLBACK_BASE_URL=${process.env.CALLBACK_URL.replace(/\/+$/, "")}`,
+            ];
+
+            fs.appendFileSync(process.env.GITHUB_ENV, envLines.join("\n") + "\n");
+          '
+          rm -f /tmp/deploy-context.json
+
+      - name: Install Dependencies & Build
+        id: build
+        run: |
+          set -euo pipefail
+          echo "STEP_ERROR=Dependency installation or build failed" >> "$GITHUB_ENV"
+          if [ -f package-lock.json ]; then
+            npm ci
+          else
+            npm install
+          fi
+          npm run build
+          sed -i '/^STEP_ERROR=/d' "$GITHUB_ENV" || true
+
+      - name: Provision D1 Database & Apply Migrations
+        id: d1
+        env:
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+        run: |
+          set -euo pipefail
+          echo "STEP_ERROR=D1 database provisioning or migration failed" >> "$GITHUB_ENV"
+
+          RESOLVED_D1_ID="${D1_DATABASE_ID:-}"
+          if [ -z "$RESOLVED_D1_ID" ]; then
+            CREATE_OUT=$(npx --yes wrangler d1 create "${D1_NAME}" 2>&1 || true)
+            echo "$CREATE_OUT"
+            RESOLVED_D1_ID=$(printf '%s' "$CREATE_OUT" | grep -oE '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}' | head -n1 || true)
+
+            if [ -z "$RESOLVED_D1_ID" ]; then
+              LIST_OUT=$(npx --yes wrangler d1 list --json 2>/dev/null || echo "[]")
+              RESOLVED_D1_ID=$(LIST_OUT="$LIST_OUT" node -e '
+                const list = JSON.parse(process.env.LIST_OUT || "[]");
+                const match = list.find((item) => item.name === process.env.D1_NAME);
+                if (match && match.uuid) process.stdout.write(String(match.uuid));
+              ')
+            fi
+
+            if [ -z "$RESOLVED_D1_ID" ]; then
+              echo "Unable to determine D1 database ID for ${D1_NAME}" >&2
+              exit 1
+            fi
+
+            echo "D1_DATABASE_ID=${RESOLVED_D1_ID}" >> "$GITHUB_ENV"
+          fi
+
+          RESOLVED_D1_ID="$RESOLVED_D1_ID" node -e '
+            const fs = require("fs");
+            const tpl = fs.readFileSync("wrangler.template.toml", "utf8");
+            const replacements = {
+              "__WORKER_NAME__": process.env.WORKER_NAME || "",
+              "__CUSTOM_DOMAIN__": process.env.CUSTOM_DOMAIN || "",
+              "__D1_NAME__": process.env.D1_NAME || "",
+              "__D1_ID__": process.env.RESOLVED_D1_ID || "",
+              "__DEPLOYMENT_ID__": process.env.DEPLOYMENT_ID || "",
+              "__R2_PREFIX__": process.env.R2_PREFIX || "",
+              "__MASTER_R2_BUCKET__": process.env.MASTER_R2_BUCKET || "",
+            };
+            let output = tpl;
+            for (const [token, value] of Object.entries(replacements)) {
+              output = output.split(token).join(value);
+            }
+            fs.writeFileSync("wrangler.toml", output, "utf8");
+          '
+
+          if [ -d "migrations" ] && [ -n "$(ls -A migrations/*.sql 2>/dev/null || true)" ]; then
+            npx --yes wrangler d1 migrations apply "${D1_NAME}" --remote
+          fi
+
+          sed -i '/^STEP_ERROR=/d' "$GITHUB_ENV" || true
+
+      - name: Deploy Worker
+        id: deploy
+        run: |
+          set -euo pipefail
+          echo "STEP_ERROR=Worker deployment failed" >> "$GITHUB_ENV"
+          npx --yes wrangler deploy
+          sed -i '/^STEP_ERROR=/d' "$GITHUB_ENV" || true
+
+      - name: Report Deployment Status Callback
+        if: always()
+        env:
+          DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          JOB_TOKEN: ${{ inputs.job_token }}
+          CALLBACK_URL: ${{ inputs.callback_url }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          BASE_URL="${CALLBACK_BASE_URL:-${CALLBACK_URL%/}}"
+          FINAL_STATUS="failed"
+          FINAL_ERROR="${STEP_ERROR:-}"
+
+          if [ "$JOB_STATUS" = "success" ]; then
+            FINAL_STATUS="live"
+            FINAL_ERROR=""
+          elif [ -z "$FINAL_ERROR" ]; then
+            FINAL_ERROR="Provisioning workflow ended with status: ${JOB_STATUS}"
+          fi
+
+          PAYLOAD=$(FINAL_STATUS="$FINAL_STATUS" FINAL_ERROR="$FINAL_ERROR" node -e '
+            process.stdout.write(JSON.stringify({
+              deployment_id: process.env.DEPLOYMENT_ID,
+              job_token: process.env.JOB_TOKEN,
+              status: process.env.FINAL_STATUS,
+              d1_database_id: process.env.D1_DATABASE_ID || "",
+              worker_name: process.env.WORKER_NAME || "",
+              error: process.env.FINAL_ERROR || null
+            }));
+          ')
+
+          curl -sS -X POST "${BASE_URL}/api/internal/deploy-complete" \
+            -H "Content-Type: application/json" \
+            --data "$PAYLOAD" || true

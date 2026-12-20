@@ -31,10 +31,10 @@ export type CommandNavTarget =
   | 'admin';
 
 const ACCENT_LINE: Record<ObsidianAccent, string> = {
-  indigo: 'from-transparent via-indigo-400/70 to-transparent',
-  cyan: 'from-transparent via-cyan-400/75 to-transparent',
-  emerald: 'from-transparent via-emerald-400/70 to-transparent',
-  violet: 'from-transparent via-violet-400/70 to-transparent',
+  indigo: 'from-transparent via-indigo-400/75 to-transparent',
+  cyan: 'from-transparent via-indigo-300/70 to-transparent',
+  emerald: 'from-transparent via-emerald-400/75 to-transparent',
+  violet: 'from-transparent via-violet-400/75 to-transparent',
   amber: 'from-transparent via-amber-400/75 to-transparent',
   rose: 'from-transparent via-rose-400/75 to-transparent',
 };
@@ -57,15 +57,15 @@ export function ObsidianCard({
   return (
     <div
       id={id}
-      className={`relative rounded-2xl bg-[#0E0F14] border border-[#1F2230] shadow-lg shadow-black/35 ${
+      className={`relative rounded-2xl bg-white/[0.03] border border-white/10 backdrop-blur-sm shadow-xl shadow-black/30 ${
         hoverable
-          ? 'transition-transform duration-200 will-change-transform hover:-translate-y-0.5 hover:border-[#2C3147]'
+          ? 'transition-[transform,border-color,background-color] duration-200 ease-out will-change-transform hover:-translate-y-0.5 hover:bg-white/[0.05] hover:border-indigo-400/30'
           : ''
       } ${className}`}
     >
       <span
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-x-4 top-0 h-px bg-gradient-to-r ${ACCENT_LINE[accent]}`}
+        className={`pointer-events-none absolute inset-x-6 top-0 h-px bg-gradient-to-r ${ACCENT_LINE[accent]}`}
       />
       {children}
     </div>
@@ -80,12 +80,13 @@ interface ScrollRevealProps {
 
 export function ScrollReveal({ delayMs = 0, className = '', children }: ScrollRevealProps) {
   const ref = useRef<HTMLDivElement | null>(null);
-  const [visible, setVisible] = useState(false);
+  const [visible, setVisible] = useState(
+    () => typeof window === 'undefined' || typeof IntersectionObserver === 'undefined'
+  );
 
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof IntersectionObserver === 'undefined') {
-      setVisible(true);
       return;
     }
 
@@ -121,36 +122,41 @@ export function ScrollReveal({ delayMs = 0, className = '', children }: ScrollRe
 
 const PULSE_STYLES: Record<
   PulseVariant,
-  { dot: string; ring: string; text: string; animate: boolean }
+  { dot: string; ring: string; text: string; pill: string; animate: boolean }
 > = {
   active: {
     dot: 'bg-emerald-400',
     ring: 'bg-emerald-400/50',
     text: 'text-emerald-300',
+    pill: 'bg-emerald-500/10 border-emerald-500/25 text-emerald-300',
     animate: true,
   },
   quiet: {
-    dot: 'bg-cyan-400',
-    ring: 'bg-cyan-400/50',
-    text: 'text-cyan-300',
-    animate: true,
+    dot: 'bg-indigo-400',
+    ring: 'bg-indigo-400/50',
+    text: 'text-indigo-300',
+    pill: 'bg-indigo-500/10 border-indigo-500/25 text-indigo-300',
+    animate: false,
   },
   warning: {
     dot: 'bg-amber-400',
     ring: 'bg-amber-400/50',
     text: 'text-amber-300',
+    pill: 'bg-amber-500/10 border-amber-500/25 text-amber-300',
     animate: true,
   },
   danger: {
     dot: 'bg-rose-400',
     ring: 'bg-rose-400/50',
     text: 'text-rose-300',
+    pill: 'bg-rose-500/10 border-rose-500/25 text-rose-300',
     animate: false,
   },
   paused: {
-    dot: 'bg-slate-500',
-    ring: 'bg-slate-500/40',
-    text: 'text-slate-400',
+    dot: 'bg-zinc-400',
+    ring: 'bg-zinc-400/40',
+    text: 'text-zinc-300',
+    pill: 'bg-white/[0.04] border-white/10 text-zinc-300',
     animate: false,
   },
 };
@@ -168,14 +174,16 @@ export function StatusPulseDot({
 }: StatusPulseDotProps) {
   const style = PULSE_STYLES[variant];
   return (
-    <span className={`inline-flex items-center gap-2 text-xs font-semibold ${className}`}>
-      <span className="relative flex h-2 w-2 shrink-0">
+    <span
+      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tracking-tight whitespace-nowrap ${style.pill} ${className}`}
+    >
+      <span className="relative flex h-1.5 w-1.5 shrink-0">
         {style.animate && (
           <span
             className={`absolute inline-flex h-full w-full rounded-full opacity-75 animate-ping ${style.ring}`}
           />
         )}
-        <span className={`relative inline-flex rounded-full h-2 w-2 ${style.dot}`} />
+        <span className={`relative inline-flex rounded-full h-1.5 w-1.5 ${style.dot}`} />
       </span>
       {label && <span className={`whitespace-nowrap ${style.text}`}>{label}</span>}
     </span>
@@ -190,14 +198,29 @@ interface ObsidianSkeletonProps {
 export function ObsidianSkeleton({ rows = 3, className = '' }: ObsidianSkeletonProps) {
   return (
     <div className={`space-y-4 ${className}`} aria-busy="true" aria-label="Loading workspace">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {Array.from({ length: 4 }).map((_, idx) => (
+          <div
+            key={`kpi-${idx}`}
+            className="rounded-2xl bg-white/[0.03] border border-white/10 p-5 space-y-3 animate-pulse"
+          >
+            <div className="flex items-center justify-between">
+              <div className="h-3 w-24 rounded bg-white/[0.08]" />
+              <div className="h-8 w-8 rounded-lg bg-white/[0.06]" />
+            </div>
+            <div className="h-7 w-16 rounded bg-white/[0.1]" />
+            <div className="h-2.5 w-32 rounded bg-white/[0.05]" />
+          </div>
+        ))}
+      </div>
       {Array.from({ length: rows }).map((_, idx) => (
         <div
           key={idx}
-          className="rounded-2xl bg-[#0E0F14] border border-[#1F2230] p-5 space-y-3 animate-pulse"
+          className="rounded-2xl bg-white/[0.03] border border-white/10 p-5 space-y-3 animate-pulse"
         >
-          <div className="h-3.5 w-1/3 rounded bg-[#1A1E2D]" />
-          <div className="h-3 w-2/3 rounded bg-[#141724]" />
-          <div className="h-3 w-1/2 rounded bg-[#141724]" />
+          <div className="h-3.5 w-1/3 rounded bg-white/[0.09]" />
+          <div className="h-3 w-2/3 rounded bg-white/[0.06]" />
+          <div className="h-3 w-1/2 rounded bg-white/[0.05]" />
         </div>
       ))}
     </div>
@@ -233,17 +256,17 @@ interface LiveActivityTickerProps {
 export function LiveActivityTicker({ logs, onOpenLogs }: LiveActivityTickerProps) {
   const latest = logs[0];
   return (
-    <ObsidianCard accent="cyan" className="px-4 py-3">
+    <ObsidianCard accent="indigo" className="px-4 py-3">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div className="flex items-center gap-3 min-w-0">
-          <span className="h-8 w-8 rounded-xl bg-cyan-500/15 border border-cyan-400/25 text-cyan-300 flex items-center justify-center shrink-0">
+          <span className="h-8 w-8 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0">
             <Activity className="w-4 h-4" />
           </span>
           <div className="min-w-0">
             {latest ? (
-              <p className="text-xs text-slate-200 truncate">
+              <p className="text-xs text-zinc-200 truncate">
                 <span className="font-semibold text-white">{latest.target_title}</span>
-                <span className="mx-1.5 text-slate-500">·</span>
+                <span className="mx-1.5 text-zinc-500">·</span>
                 <span
                   className={
                     latest.status === 'sent'
@@ -256,18 +279,18 @@ export function LiveActivityTicker({ logs, onOpenLogs }: LiveActivityTickerProps
                   {latest.status === 'sent'
                     ? 'Delivered'
                     : latest.status === 'flood_wait'
-                      ? 'Cooldown'
+                      ? 'Pending Cooldown'
                       : latest.status === 'skipped'
                         ? 'Quiet Hours'
                         : 'Failed'}
                 </span>
-                <span className="mx-1.5 text-slate-500">·</span>
-                <span className="text-slate-400 font-mono text-[11px]">
+                <span className="mx-1.5 text-zinc-500">·</span>
+                <span className="text-zinc-400 font-mono text-[11px] tabular-nums">
                   {formatRelativeTime(latest.created_at)}
                 </span>
               </p>
             ) : (
-              <p className="text-xs text-slate-400 truncate">
+              <p className="text-xs text-zinc-400 truncate">
                 Live activity feed ready — your latest automated deliveries will appear here.
               </p>
             )}
@@ -277,7 +300,7 @@ export function LiveActivityTicker({ logs, onOpenLogs }: LiveActivityTickerProps
         <button
           type="button"
           onClick={onOpenLogs}
-          className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 whitespace-nowrap self-start sm:self-auto"
+          className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 whitespace-nowrap self-start sm:self-auto transition-colors"
         >
           Open Live Logs →
         </button>
@@ -504,23 +527,23 @@ export function QuickCommandBar({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -8, scale: 0.98 }}
             transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-            className="relative z-10 w-full max-w-lg rounded-2xl bg-[#0E0F14] border border-[#242838] shadow-2xl shadow-black/70 overflow-hidden"
+            className="relative z-10 w-full max-w-lg rounded-2xl bg-[#0f111a]/95 border border-white/10 backdrop-blur-xl shadow-2xl shadow-black/70 overflow-hidden"
           >
-            <div className="flex items-center gap-3 px-4 h-13 border-b border-[#1F2230]">
-              <Search className="w-4 h-4 text-cyan-400 shrink-0" />
+            <div className="flex items-center gap-3 px-4 h-13 border-b border-white/10">
+              <Search className="w-4 h-4 text-indigo-400 shrink-0" />
               <input
                 ref={inputRef}
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Jump to sections, tasks, templates, or actions…"
-                className="flex-1 bg-transparent text-sm text-white placeholder:text-slate-500 focus:outline-none"
+                className="flex-1 bg-transparent text-sm text-white placeholder:text-zinc-500 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={handleClose}
                 aria-label="Close"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-white/5"
+                className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -528,7 +551,7 @@ export function QuickCommandBar({
 
             <div className="max-h-80 overflow-y-auto p-2 space-y-1">
               {commands.length === 0 ? (
-                <p className="py-8 text-center text-xs text-slate-500">
+                <p className="py-8 text-center text-xs text-zinc-500">
                   No matching commands or items.
                 </p>
               ) : (
@@ -539,18 +562,18 @@ export function QuickCommandBar({
                       key={cmd.id}
                       type="button"
                       onClick={cmd.run}
-                      className="w-full px-3 py-2.5 rounded-xl hover:bg-white/[0.05] text-left flex items-center justify-between gap-3 transition-colors"
+                      className="w-full px-3 py-2.5 rounded-xl hover:bg-white/[0.06] text-left flex items-center justify-between gap-3 transition-colors"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <span className="h-8 w-8 rounded-lg bg-[#07080C] border border-[#1F2230] text-cyan-300 flex items-center justify-center shrink-0">
+                        <span className="h-8 w-8 rounded-lg bg-indigo-500/10 border border-indigo-400/20 text-indigo-300 flex items-center justify-center shrink-0">
                           <Icon className="w-4 h-4" />
                         </span>
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-white truncate">{cmd.label}</p>
-                          <p className="text-[11px] text-slate-500 truncate">{cmd.group}</p>
+                          <p className="text-[11px] text-zinc-500 truncate">{cmd.group}</p>
                         </div>
                       </div>
-                      <span className="text-[11px] font-mono text-slate-400 shrink-0">
+                      <span className="text-[11px] font-mono text-zinc-400 shrink-0 tabular-nums">
                         {cmd.meta}
                       </span>
                     </button>
@@ -601,11 +624,11 @@ export function ScrollToTopButton() {
           transition={{ duration: 0.16 }}
           onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
           style={{
-            background: `conic-gradient(rgba(34, 211, 238, 0.9) ${progress}%, rgba(31, 34, 48, 0.9) ${progress}%)`,
+            background: `conic-gradient(rgba(99, 102, 241, 0.95) ${progress}%, rgba(255, 255, 255, 0.12) ${progress}%)`,
           }}
           className="fixed bottom-5 right-5 z-40 h-11 w-11 rounded-full p-[2px] shadow-xl shadow-black/60 active:scale-95 transition-transform"
         >
-          <span className="h-full w-full rounded-full bg-[#0E0F14] text-cyan-300 hover:text-white flex items-center justify-center">
+          <span className="h-full w-full rounded-full bg-[#0f111a] text-indigo-300 hover:text-white flex items-center justify-center">
             <ArrowUp className="w-4 h-4" />
           </span>
         </motion.button>

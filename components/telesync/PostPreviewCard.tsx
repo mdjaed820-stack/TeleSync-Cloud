@@ -54,19 +54,19 @@ export default function PostPreviewCard({
     trimmedMediaUrl.startsWith('https://') || trimmedMediaUrl.startsWith('http://');
 
   return (
-    <div className="relative overflow-hidden rounded-2xl border border-[#1F2230] bg-[#07080C] p-4 space-y-3">
+    <div className="relative overflow-hidden rounded-2xl border border-white/10 bg-[#0b0c12] p-4 space-y-3">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-indigo-500/70 via-cyan-400/70 to-transparent"
       />
       <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <span className="h-7 w-7 rounded-lg bg-indigo-500/15 border border-indigo-400/25 text-cyan-300 flex items-center justify-center shrink-0">
+          <span className="h-7 w-7 rounded-lg bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0">
             <Sparkles className="w-3.5 h-3.5" />
           </span>
           <div className="min-w-0">
             <p className="text-xs font-semibold text-white">Preview Post</p>
-            <p className="text-[11px] text-slate-400 tabular-nums truncate">
+            <p className="text-[11px] text-zinc-400 tabular-nums truncate">
               {spintaxEnabled
                 ? `${variants.toLocaleString()} Spintax variation${variants === 1 ? '' : 's'}`
                 : 'Spintax disabled'}
@@ -78,7 +78,7 @@ export default function PostPreviewCard({
         <button
           type="button"
           onClick={() => setShuffleTick((t) => t + 1)}
-          className="px-3 py-1.5 min-h-[34px] rounded-xl border border-[#242838] bg-[#0E0F14] hover:bg-white/5 text-xs font-semibold text-cyan-300 inline-flex items-center gap-1.5 transition-colors active:scale-[0.97] whitespace-nowrap shrink-0"
+          className="px-3 py-1.5 min-h-[34px] rounded-xl border border-white/10 bg-[#0f111a] hover:bg-white/5 text-xs font-semibold text-indigo-300 inline-flex items-center gap-1.5 transition-colors active:scale-[0.97] whitespace-nowrap shrink-0"
         >
           <Shuffle className="w-3.5 h-3.5" />
           Shuffle
@@ -86,19 +86,19 @@ export default function PostPreviewCard({
       </div>
 
       {/* Dark Telegram-style Message Bubble */}
-      <div className="max-w-md bg-[#0E1118] border border-[#242838] rounded-xl overflow-hidden">
+      <div className="max-w-md bg-[#0E1118] border border-white/10 rounded-xl overflow-hidden">
         {/* Channel/Forward header */}
         <div className="px-3.5 pt-3 pb-1 flex items-center justify-between gap-2 text-[11px]">
-          <span className="font-semibold text-cyan-300 truncate">
+          <span className="font-semibold text-indigo-300 truncate">
             {mode === 'forward' ? `Forwarded from ${sourceLabel}` : 'TeleSync Channel Post'}
           </span>
-          <span className="font-mono text-slate-500 tabular-nums shrink-0">Now</span>
+          <span className="font-mono text-zinc-500 tabular-nums shrink-0">Now</span>
         </div>
 
         {/* Optional Media Preview Area */}
         {mediaType !== 'none' && (
           <div className="px-3.5 pt-2">
-            <div className="rounded-lg border border-[#242838] bg-[#07080C] overflow-hidden">
+            <div className="rounded-lg border border-white/10 bg-[#0b0c12] overflow-hidden">
               {mediaType === 'image' && hasSafeMediaUrl ? (
                 <div className="relative h-36 w-full bg-[#121520] flex items-center justify-center overflow-hidden">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -110,7 +110,7 @@ export default function PostPreviewCard({
                   />
                 </div>
               ) : (
-                <div className="px-3.5 py-4 flex items-center gap-3 text-slate-300">
+                <div className="px-3.5 py-4 flex items-center gap-3 text-zinc-300">
                   <span className="h-9 w-9 rounded-lg bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0">
                     {mediaType === 'image' ? (
                       <ImageIcon className="w-4 h-4" />
@@ -124,7 +124,7 @@ export default function PostPreviewCard({
                     <p className="text-xs font-semibold text-white capitalize">
                       {mediaType} attachment
                     </p>
-                    <p className="text-[11px] font-mono text-slate-400 truncate">
+                    <p className="text-[11px] font-mono text-zinc-400 truncate">
                       {trimmedMediaUrl || 'Add a media link to attach visual preview'}
                     </p>
                   </div>
@@ -135,7 +135,7 @@ export default function PostPreviewCard({
         )}
 
         {/* Message / Caption Body */}
-        <div className="px-3.5 py-3 text-sm text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
+        <div className="px-3.5 py-3 text-sm text-zinc-200 whitespace-pre-wrap break-words leading-relaxed">
           {renderedBody}
         </div>
 
@@ -148,7 +148,7 @@ export default function PostPreviewCard({
                 className="w-full py-2 px-3 rounded-lg bg-indigo-500/15 border border-indigo-400/30 text-xs font-semibold text-indigo-200 flex items-center justify-center gap-1.5"
               >
                 <span className="truncate">{btn.label}</span>
-                <ExternalLink className="w-3 h-3 shrink-0 text-cyan-300" />
+                <ExternalLink className="w-3 h-3 shrink-0 text-indigo-300" />
               </div>
             ))}
           </div>
@@ -156,8 +156,8 @@ export default function PostPreviewCard({
       </div>
 
       {scheduleSummary && (
-        <p className="flex items-center gap-1.5 text-[11px] text-slate-400">
-          <Clock className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+        <p className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+          <Clock className="w-3.5 h-3.5 text-indigo-400 shrink-0" />
           <span>{scheduleSummary}</span>
         </p>
       )}

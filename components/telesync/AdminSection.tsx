@@ -208,7 +208,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
           <ShieldAlert className="w-5 h-5" />
         </div>
         <h2 className="text-base font-bold text-white">Administrator Access Required</h2>
-        <p className="text-xs text-slate-400 max-w-md mx-auto">
+        <p className="text-xs text-zinc-400 max-w-md mx-auto">
           This workspace is restricted to platform administrators. Sign in with an admin account to
           manage global queues, user plans, server connections, and bridge code.
         </p>
@@ -547,7 +547,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                     className={`h-10 w-10 rounded-xl border flex items-center justify-center shrink-0 mt-0.5 ${
                       updateStarted
                         ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
-                        : 'bg-cyan-500/15 border-cyan-400/30 text-cyan-300'
+                        : 'bg-indigo-500/15 border-indigo-400/30 text-indigo-300'
                     }`}
                   >
                     {triggeringUpdate ? (
@@ -565,9 +565,9 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         variant={updateStarted ? 'active' : 'quiet'}
                         label={updateStarted ? 'Update In Progress' : 'Update Available'}
                       />
-                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#07080C] border border-[#242838] font-mono text-xs font-semibold text-white tabular-nums">
+                      <span className="inline-flex items-center px-2.5 py-0.5 rounded-md bg-[#0b0c12] border border-white/10 font-mono text-xs font-semibold text-white tabular-nums">
                         {formatVersionTag(updateStatus.current_version)}
-                        <span className="mx-1.5 text-cyan-400">→</span>
+                        <span className="mx-1.5 text-indigo-400">→</span>
                         <span className="text-emerald-300">
                           {formatVersionTag(updateStatus.latest_version)}
                         </span>
@@ -579,7 +579,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         Updating your site... Your data stays completely safe.
                       </p>
                     ) : (
-                      <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">
+                      <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
                         {updateStatus.release_notes ||
                           'A newer release of TeleSync Cloud is ready with performance and reliability improvements.'}
                       </p>
@@ -604,7 +604,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                       type="button"
                       disabled={triggeringUpdate || !updateStatus.can_trigger_update}
                       onClick={handleTriggerUpdate}
-                      className="h-10 px-4 rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-500 hover:from-cyan-400 hover:to-indigo-400 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98] transition-transform"
+                      className="h-10 px-4 rounded-xl bg-gradient-to-r from-indigo-500 to-violet-500 hover:from-indigo-400 hover:to-violet-400 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap active:scale-[0.98] transition-transform"
                     >
                       {triggeringUpdate ? (
                         <>
@@ -628,7 +628,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
 
       {/* Admin sub-navigation bar */}
       <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        <div className="flex items-center gap-1 p-1 bg-[#0E0F14] border border-[#1F2230] rounded-xl overflow-x-auto no-scrollbar">
+        <div className="flex items-center gap-1 p-1 bg-[#0f111a] border border-white/10 rounded-xl overflow-x-auto no-scrollbar">
           {tabs.map((item) => {
             const active = tab === item.id;
             return (
@@ -637,14 +637,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                 type="button"
                 onClick={() => setTab(item.id)}
                 className={`relative px-3.5 py-2 min-h-[38px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
-                  active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                  active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                 }`}
               >
                 {active && (
                   <motion.span
                     layoutId="admin-subtab-indicator"
                     transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                    className="absolute inset-0 rounded-lg bg-[#181C29] border border-indigo-400/35"
+                    className="absolute inset-0 rounded-lg bg-indigo-500/15 border border-indigo-400/35"
                   />
                 )}
                 <span className="relative z-10">{item.label}</span>
@@ -657,7 +657,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
           type="button"
           onClick={handleRunCronDispatch}
           disabled={runningCron}
-          className="px-4 py-2 min-h-[40px] rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 active:scale-[0.98] transition-transform"
+          className="px-4 py-2 min-h-[40px] rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 active:scale-[0.98] transition-transform"
         >
           <Activity className="w-4 h-4" />
           {runningCron ? 'Dispatching Queue...' : 'Run Due Queue Now'}
@@ -686,11 +686,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
               <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
                 <ScrollReveal>
                   <ObsidianCard accent="indigo" hoverable className="p-4 sm:p-5 h-full">
-                    <p className="text-xs text-slate-400">Total Users</p>
+                    <p className="text-xs text-zinc-400">Total Users</p>
                     <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-white">
                       {data.metrics.totalUsers}
                     </p>
-                    <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                    <p className="text-xs text-zinc-500 mt-1 tabular-nums">
                       {data.metrics.totalAccounts} linked slots
                     </p>
                   </ObsidianCard>
@@ -698,11 +698,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
 
                 <ScrollReveal delayMs={45}>
                   <ObsidianCard accent="cyan" hoverable className="p-4 sm:p-5 h-full">
-                    <p className="text-xs text-slate-400">Active Tasks</p>
+                    <p className="text-xs text-zinc-400">Active Tasks</p>
                     <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-white">
                       {data.metrics.activeTasks}
                     </p>
-                    <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                    <p className="text-xs text-zinc-500 mt-1 tabular-nums">
                       {data.metrics.totalTasks} total · {data.metrics.floodWaitTasks} flood-wait
                     </p>
                   </ObsidianCard>
@@ -710,11 +710,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
 
                 <ScrollReveal delayMs={90}>
                   <ObsidianCard accent="emerald" hoverable className="p-4 sm:p-5 h-full">
-                    <p className="text-xs text-slate-400">Global Dispatches</p>
+                    <p className="text-xs text-zinc-400">Global Dispatches</p>
                     <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-white">
                       {data.metrics.totalSent}
                     </p>
-                    <p className="text-xs text-slate-500 mt-1 tabular-nums">
+                    <p className="text-xs text-zinc-500 mt-1 tabular-nums">
                       {data.metrics.totalFailed} failed
                     </p>
                   </ObsidianCard>
@@ -722,23 +722,23 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
 
                 <ScrollReveal delayMs={135}>
                   <ObsidianCard accent="violet" hoverable className="p-4 sm:p-5 h-full">
-                    <p className="text-xs text-slate-400">TakaPulse Revenue</p>
+                    <p className="text-xs text-zinc-400">TakaPulse Revenue</p>
                     <p className="mt-1.5 text-2xl font-bold font-mono tabular-nums text-white">
                       ৳{data.metrics.paidRevenueBdt.toLocaleString()}
                     </p>
-                    <p className="text-xs text-slate-500 mt-1">Confirmed upgrades</p>
+                    <p className="text-xs text-zinc-500 mt-1">Confirmed upgrades</p>
                   </ObsidianCard>
                 </ScrollReveal>
               </div>
 
               <ScrollReveal delayMs={80}>
                 <ObsidianCard accent="indigo" className="overflow-hidden">
-                  <div className="px-5 py-4 border-b border-[#1F2230] flex items-center justify-between">
+                  <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between">
                     <h3 className="text-sm font-semibold text-white">Global Task Queue Health</h3>
                     <button
                       type="button"
                       onClick={() => loadAdmin()}
-                      className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1.5 active:scale-[0.98]"
+                      className="text-xs font-semibold text-indigo-300 hover:text-indigo-200 inline-flex items-center gap-1.5 active:scale-[0.98]"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />
                       Refresh
@@ -746,7 +746,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                   </div>
 
                   {data.tasks.length === 0 ? (
-                    <p className="p-6 text-xs text-slate-400">
+                    <p className="p-6 text-xs text-zinc-400">
                       No tasks exist on the platform yet.
                     </p>
                   ) : (
@@ -759,11 +759,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                           <div className="min-w-0">
                             <p className="text-sm font-semibold text-white truncate">
                               {task.name}{' '}
-                              <span className="font-normal text-xs text-slate-500">
+                              <span className="font-normal text-xs text-zinc-500">
                                 ({task.owner_email})
                               </span>
                             </p>
-                            <p className="text-xs text-slate-400 tabular-nums">
+                            <p className="text-xs text-zinc-400 tabular-nums">
                               {task.mode} · Every {formatIntervalLabel(task.interval_minutes)} ·{' '}
                               {task.total_sent} sent · {task.total_failed} failed
                               {task.last_error ? ` · ${task.last_error}` : ''}
@@ -783,7 +783,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                             <button
                               type="button"
                               onClick={() => handleToggleTask(task.id)}
-                              className="px-3 py-1.5 min-h-[36px] rounded-xl border border-[#242838] bg-[#07080C] hover:bg-white/5 text-xs font-semibold text-slate-200 inline-flex items-center gap-1.5 active:scale-[0.98]"
+                              className="px-3 py-1.5 min-h-[36px] rounded-xl border border-white/10 bg-[#0b0c12] hover:bg-white/5 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5 active:scale-[0.98]"
                             >
                               {task.status === 'active' ? (
                                 <>
@@ -813,7 +813,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                 <div className="overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
-                      <tr className="bg-[#090A0F] border-b border-[#1F2230] text-[11px] font-semibold text-slate-400">
+                      <tr className="bg-white/[0.03] border-b border-white/10 text-[11px] font-semibold text-zinc-400">
                         <th className="py-3.5 px-4">User</th>
                         <th className="py-3.5 px-4">Plan</th>
                         <th className="py-3.5 px-4">Role</th>
@@ -825,14 +825,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <tr key={u.id} className="hover:bg-white/[0.02] transition-colors">
                           <td className="py-3 px-4">
                             <p className="font-semibold text-white">{u.display_name}</p>
-                            <p className="text-slate-400 font-mono text-[11px]">{u.email}</p>
+                            <p className="text-zinc-400 font-mono text-[11px]">{u.email}</p>
                           </td>
                           <td className="py-3 px-4">
                             <select
                               aria-label={`Plan for ${u.email}`}
                               value={u.plan_id}
                               onChange={(e) => handleUpdateUser(u, { planId: e.target.value })}
-                              className="h-9 px-2.5 bg-[#07080C] border border-[#242838] rounded-lg text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                              className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                             >
                               {data.plans.map((p) => (
                                 <option key={p.id} value={p.id}>
@@ -848,7 +848,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               onChange={(e) =>
                                 handleUpdateUser(u, { role: e.target.value as 'user' | 'admin' })
                               }
-                              className="h-9 px-2.5 bg-[#07080C] border border-[#242838] rounded-lg text-xs text-slate-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                              className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                             >
                               <option value="user">User</option>
                               <option value="admin">Admin</option>
@@ -892,12 +892,12 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                     <div className="space-y-4">
                       <div className="flex items-center justify-between">
                         <h3 className="text-sm font-bold text-white">{plan.name}</h3>
-                        <span className="text-xs font-mono text-slate-500">{plan.slug}</span>
+                        <span className="text-xs font-mono text-zinc-500">{plan.slug}</span>
                       </div>
 
                       <div className="grid grid-cols-2 gap-3 text-xs">
                         <label className="space-y-1">
-                          <span className="font-semibold text-slate-400">Price (BDT)</span>
+                          <span className="font-semibold text-zinc-400">Price (BDT)</span>
                           <input
                             type="number"
                             min={0}
@@ -916,11 +916,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                   : prev
                               )
                             }
-                            className="w-full h-9 px-2.5 font-mono bg-[#07080C] border border-[#242838] rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            className="w-full h-9 px-2.5 font-mono bg-[#0b0c12] border border-white/10 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                           />
                         </label>
                         <label className="space-y-1">
-                          <span className="font-semibold text-slate-400">Max Accounts</span>
+                          <span className="font-semibold text-zinc-400">Max Accounts</span>
                           <input
                             type="number"
                             min={1}
@@ -939,11 +939,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                   : prev
                               )
                             }
-                            className="w-full h-9 px-2.5 font-mono bg-[#07080C] border border-[#242838] rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            className="w-full h-9 px-2.5 font-mono bg-[#0b0c12] border border-white/10 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                           />
                         </label>
                         <label className="space-y-1">
-                          <span className="font-semibold text-slate-400">Max Tasks</span>
+                          <span className="font-semibold text-zinc-400">Max Tasks</span>
                           <input
                             type="number"
                             min={1}
@@ -962,11 +962,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                   : prev
                               )
                             }
-                            className="w-full h-9 px-2.5 font-mono bg-[#07080C] border border-[#242838] rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            className="w-full h-9 px-2.5 font-mono bg-[#0b0c12] border border-white/10 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                           />
                         </label>
                         <label className="space-y-1">
-                          <span className="font-semibold text-slate-400">Groups / Task</span>
+                          <span className="font-semibold text-zinc-400">Groups / Task</span>
                           <input
                             type="number"
                             min={1}
@@ -985,12 +985,12 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                   : prev
                               )
                             }
-                            className="w-full h-9 px-2.5 font-mono bg-[#07080C] border border-[#242838] rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            className="w-full h-9 px-2.5 font-mono bg-[#0b0c12] border border-white/10 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                           />
                         </label>
                       </div>
 
-                      <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                      <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
                         <input
                           type="checkbox"
                           checked={plan.allow_mtproto === 1}
@@ -1008,7 +1008,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                 : prev
                             )
                           }
-                          className="h-4 w-4 rounded border-[#242838] bg-[#07080C] accent-indigo-500"
+                          className="h-4 w-4 rounded border-white/10 bg-[#0b0c12] accent-indigo-500"
                         />
                         <span>Allow Personal Account Sync</span>
                       </label>
@@ -1018,7 +1018,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                       type="button"
                       disabled={savingPlanId === plan.id}
                       onClick={() => handleSavePlan(plan)}
-                      className="w-full h-10 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98]"
+                      className="w-full h-10 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 active:scale-[0.98]"
                     >
                       <Save className="w-3.5 h-3.5" />
                       {savingPlanId === plan.id ? 'Saving...' : 'Save Plan Limits'}
@@ -1032,11 +1032,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
           {tab === 'orders' && (
             <ScrollReveal>
               <ObsidianCard accent="violet" className="overflow-hidden">
-                <div className="px-5 py-4 border-b border-[#1F2230]">
+                <div className="px-5 py-4 border-b border-white/10">
                   <h3 className="text-sm font-semibold text-white">TakaPulse Payment Orders</h3>
                 </div>
                 {data.orders.length === 0 ? (
-                  <p className="p-6 text-xs text-slate-400">No TakaPulse payment orders yet.</p>
+                  <p className="p-6 text-xs text-zinc-400">No TakaPulse payment orders yet.</p>
                 ) : (
                   <div className="divide-y divide-[#1A1D29]">
                     {data.orders.map((ord) => (
@@ -1047,21 +1047,21 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <div>
                           <p className="font-semibold text-white">
                             {ord.user_email} · {ord.plan_name} ·{' '}
-                            <span className="font-mono tabular-nums text-cyan-300">
+                            <span className="font-mono tabular-nums text-indigo-300">
                               ৳{ord.amount_bdt.toLocaleString()}
                             </span>
                           </p>
-                          <p className="font-mono text-slate-500 text-[11px]">
+                          <p className="font-mono text-zinc-500 text-[11px]">
                             {ord.gateway_payment_id} · {ord.gateway_response_note}
                           </p>
                         </div>
                         <span
-                          className={`font-semibold capitalize ${
+                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize whitespace-nowrap ${
                             ord.status === 'paid'
-                              ? 'text-emerald-300'
+                              ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
                               : ord.status === 'pending'
-                                ? 'text-amber-300'
-                                : 'text-rose-300'
+                                ? 'border-amber-500/25 bg-amber-500/10 text-amber-300'
+                                : 'border-rose-500/25 bg-rose-500/10 text-rose-300'
                           }`}
                         >
                           {ord.status}
@@ -1077,7 +1077,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
           {tab === 'settings' && (
             <div className="space-y-6">
               {/* Settings Sub-Navigation */}
-              <div className="flex items-center gap-1 p-1 bg-[#0E0F14] border border-[#1F2230] rounded-xl overflow-x-auto no-scrollbar">
+              <div className="flex items-center gap-1 p-1 bg-[#0f111a] border border-white/10 rounded-xl overflow-x-auto no-scrollbar">
                 {(
                   [
                     { id: 'branding', label: 'Site Branding', icon: Palette },
@@ -1094,17 +1094,17 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                       type="button"
                       onClick={() => setSettingsSubTab(item.id)}
                       className={`relative px-3.5 py-2 min-h-[38px] rounded-lg text-xs font-semibold inline-flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
-                        active ? 'text-white' : 'text-slate-400 hover:text-slate-200'
+                        active ? 'text-white' : 'text-zinc-400 hover:text-zinc-200'
                       }`}
                     >
                       {active && (
                         <motion.span
                           layoutId="admin-settings-subtab"
                           transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                          className="absolute inset-0 rounded-lg bg-[#181C29] border border-cyan-400/35"
+                          className="absolute inset-0 rounded-lg bg-indigo-500/15 border border-indigo-400/35"
                         />
                       )}
-                      <Icon className={`relative z-10 w-3.5 h-3.5 ${active ? 'text-cyan-300' : 'text-slate-500'}`} />
+                      <Icon className={`relative z-10 w-3.5 h-3.5 ${active ? 'text-indigo-300' : 'text-zinc-500'}`} />
                       <span className="relative z-10">{item.label}</span>
                     </button>
                   );
@@ -1130,7 +1130,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                             <h3 className="text-base font-semibold text-white">
                               White-Label Site Branding
                             </h3>
-                            <p className="text-xs text-slate-400">
+                            <p className="text-xs text-zinc-400">
                               Customize your platform name, tagline, logo, and browser favicon.
                             </p>
                           </div>
@@ -1139,7 +1139,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <div className="space-y-1.5">
                           <label
                             htmlFor="setting-site-name"
-                            className="block text-xs font-semibold text-slate-300"
+                            className="block text-xs font-semibold text-zinc-300"
                           >
                             Site Name
                           </label>
@@ -1153,14 +1153,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               setSettings((s) => ({ ...s, site_name: e.target.value }))
                             }
                             placeholder="TeleSync Cloud"
-                            className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                           />
                         </div>
 
                         <div className="space-y-1.5">
                           <label
                             htmlFor="setting-site-tagline"
-                            className="block text-xs font-semibold text-slate-300"
+                            className="block text-xs font-semibold text-zinc-300"
                           >
                             Site Tagline
                           </label>
@@ -1173,14 +1173,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               setSettings((s) => ({ ...s, site_tagline: e.target.value }))
                             }
                             placeholder="Automated Telegram Multi-Group Publishing"
-                            className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                           />
                         </div>
 
                         <button
                           type="submit"
                           disabled={savingSettings}
-                          className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98]"
+                          className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98]"
                         >
                           <Save className="w-4 h-4" />
                           {savingSettings ? 'Saving Branding...' : 'Save Site Identity'}
@@ -1195,20 +1195,20 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <h4 className="text-sm font-semibold text-white">Site Logo</h4>
-                          <p className="text-[11px] text-slate-400">
+                          <p className="text-[11px] text-zinc-400">
                             PNG, JPG, SVG, or WebP (max 512 KB). Shown in Header, Sidebar, Checkout & Footer.
                           </p>
                         </div>
-                        <ImageIcon className="w-4 h-4 text-cyan-400 shrink-0" />
+                        <ImageIcon className="w-4 h-4 text-indigo-400 shrink-0" />
                       </div>
 
-                      <div className="p-4 rounded-xl bg-[#07080C] border border-[#1F2230] flex items-center justify-between gap-4">
+                      <div className="p-4 rounded-xl bg-[#0b0c12] border border-white/10 flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3 min-w-0">
                           {settings.logo_url ? (
                             <img
                               src={settings.logo_url}
                               alt={`${settings.site_name} logo preview`}
-                              className="h-12 w-12 rounded-xl object-contain bg-[#0E0F14] border border-[#242838] p-1 shrink-0"
+                              className="h-12 w-12 rounded-xl object-contain bg-[#0f111a] border border-white/10 p-1 shrink-0"
                             />
                           ) : (
                             <div className="h-12 w-12 rounded-xl bg-gradient-to-br from-indigo-500/20 to-cyan-500/20 border border-indigo-400/30 text-indigo-300 flex items-center justify-center shrink-0">
@@ -1219,7 +1219,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                             <p className="text-xs font-semibold text-white truncate">
                               {settings.logo_url ? 'Custom Logo Active' : 'Default Emblem Active'}
                             </p>
-                            <p className="text-[11px] text-slate-500 truncate">
+                            <p className="text-[11px] text-zinc-500 truncate">
                               {settings.site_name || 'TeleSync Cloud'}
                             </p>
                           </div>
@@ -1265,23 +1265,23 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <h4 className="text-sm font-semibold text-white">Browser Favicon</h4>
-                          <p className="text-[11px] text-slate-400">
+                          <p className="text-[11px] text-zinc-400">
                             PNG, ICO, or SVG (max 512 KB). Injected automatically into the browser tab.
                           </p>
                         </div>
                         <Sparkles className="w-4 h-4 text-violet-400 shrink-0" />
                       </div>
 
-                      <div className="p-4 rounded-xl bg-[#07080C] border border-[#1F2230] flex items-center justify-between gap-4">
+                      <div className="p-4 rounded-xl bg-[#0b0c12] border border-white/10 flex items-center justify-between gap-4">
                         <div className="flex items-center gap-3 min-w-0">
                           {settings.favicon_url ? (
                             <img
                               src={settings.favicon_url}
                               alt="Favicon preview"
-                              className="h-10 w-10 rounded-lg object-contain bg-[#0E0F14] border border-[#242838] p-1 shrink-0"
+                              className="h-10 w-10 rounded-lg object-contain bg-[#0f111a] border border-white/10 p-1 shrink-0"
                             />
                           ) : (
-                            <div className="h-10 w-10 rounded-lg bg-[#0E0F14] border border-[#242838] text-slate-400 flex items-center justify-center shrink-0">
+                            <div className="h-10 w-10 rounded-lg bg-[#0f111a] border border-white/10 text-zinc-400 flex items-center justify-center shrink-0">
                               <Globe className="w-4 h-4" />
                             </div>
                           )}
@@ -1289,7 +1289,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                             <p className="text-xs font-semibold text-white truncate">
                               {settings.favicon_url ? 'Custom Favicon Active' : 'Default Icon'}
                             </p>
-                            <p className="text-[11px] text-slate-500">Recommended 32×32 or 64×64</p>
+                            <p className="text-[11px] text-zinc-500">Recommended 32×32 or 64×64</p>
                           </div>
                         </div>
 
@@ -1351,13 +1351,13 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               <h3 className="text-base font-semibold text-white">
                                 Google Login (OAuth 2.0)
                               </h3>
-                              <p className="text-xs text-slate-400">
+                              <p className="text-xs text-zinc-400">
                                 Let customers sign in or register in 1 click using their Google account.
                               </p>
                             </div>
                           </div>
 
-                          <label className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#07080C] border border-[#242838] cursor-pointer shrink-0">
+                          <label className="inline-flex items-center gap-2.5 px-3 py-2 rounded-xl bg-[#0b0c12] border border-white/10 cursor-pointer shrink-0">
                             <input
                               type="checkbox"
                               checked={settings.google_login_enabled === '1'}
@@ -1367,7 +1367,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                   google_login_enabled: e.target.checked ? '1' : '0',
                                 }))
                               }
-                              className="h-4 w-4 rounded border-[#242838] bg-[#07080C] accent-emerald-500"
+                              className="h-4 w-4 rounded border-white/10 bg-[#0b0c12] accent-emerald-500"
                             />
                             <span className="text-xs font-semibold text-white">
                               {settings.google_login_enabled === '1' ? 'Enabled' : 'Disabled'}
@@ -1378,7 +1378,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <div className="space-y-1.5">
                           <label
                             htmlFor="setting-google-client-id"
-                            className="block text-xs font-semibold text-slate-300"
+                            className="block text-xs font-semibold text-zinc-300"
                           >
                             Google Client ID
                           </label>
@@ -1390,14 +1390,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               setSettings((s) => ({ ...s, google_client_id: e.target.value }))
                             }
                             placeholder="1234567890-xxxxxxxx.apps.googleusercontent.com"
-                            className="w-full h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+                            className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
                           />
                         </div>
 
                         <div className="space-y-1.5">
                           <label
                             htmlFor="setting-google-client-secret"
-                            className="block text-xs font-semibold text-slate-300"
+                            className="block text-xs font-semibold text-zinc-300"
                           >
                             Google Client Secret (Protected &amp; Masked)
                           </label>
@@ -1411,16 +1411,16 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                 ? `Configured (${settings.google_client_secret_preview || 'masked'}) — leave blank to keep`
                                 : 'GOCSPX-xxxxxxxxxxxxxxxxxxxxxxxx'
                             }
-                            className="w-full h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
+                            className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-emerald-500/50"
                           />
-                          <p className="text-[11px] text-slate-500">
+                          <p className="text-[11px] text-zinc-500">
                             Stored encrypted at rest and never exposed to browsers.
                           </p>
                         </div>
 
                         {/* Auto-detected Copyable Redirect URI */}
                         <div className="space-y-1.5">
-                          <span className="block text-xs font-semibold text-slate-300">
+                          <span className="block text-xs font-semibold text-zinc-300">
                             Authorized Redirect URI (Auto-Detected)
                           </span>
                           <div className="flex flex-col sm:flex-row gap-2">
@@ -1429,14 +1429,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               readOnly
                               value={googleRedirectUri}
                               aria-label="Google Authorized Redirect URI"
-                              className="flex-1 h-11 px-3.5 text-xs sm:text-sm font-mono bg-[#050609] border border-[#242838] rounded-xl text-cyan-300 focus:outline-none"
+                              className="flex-1 h-11 px-3.5 text-xs sm:text-sm font-mono bg-[#09090b] border border-white/10 rounded-xl text-indigo-300 focus:outline-none"
                             />
                             <button
                               type="button"
                               onClick={() =>
                                 handleCopyText('google_redirect_uri', googleRedirectUri)
                               }
-                              className="h-11 px-4 rounded-xl border border-cyan-400/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-xs font-semibold text-cyan-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98]"
+                              className="h-11 px-4 rounded-xl border border-indigo-400/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-xs font-semibold text-indigo-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98]"
                             >
                               {copiedKey === 'google_redirect_uri' ? (
                                 <>
@@ -1484,7 +1484,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                           }
                         />
                       </div>
-                      <ol className="space-y-2 text-xs text-slate-400 list-decimal list-inside leading-relaxed">
+                      <ol className="space-y-2 text-xs text-zinc-400 list-decimal list-inside leading-relaxed">
                         <li>
                           Open <span className="text-white font-semibold">Google Cloud Console</span> →
                           APIs &amp; Services → Credentials.
@@ -1494,7 +1494,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                           (Web application).
                         </li>
                         <li>
-                          Paste the copyable <span className="text-cyan-300 font-semibold">Authorized Redirect URI</span>{' '}
+                          Paste the copyable <span className="text-indigo-300 font-semibold">Authorized Redirect URI</span>{' '}
                           shown on the left.
                         </li>
                         <li>
@@ -1519,22 +1519,22 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         className="space-y-5"
                       >
                         <div className="flex items-center gap-2.5">
-                          <span className="h-9 w-9 rounded-xl bg-cyan-500/15 border border-cyan-400/25 text-cyan-300 flex items-center justify-center">
+                          <span className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center">
                             <Globe className="w-4 h-4" />
                           </span>
                           <div>
                             <h3 className="text-base font-semibold text-white">
                               Live Domain &amp; Webhook URLs
                             </h3>
-                            <p className="text-xs text-slate-400">
+                            <p className="text-xs text-zinc-400">
                               Automatically detected from your active domain with an optional custom override.
                             </p>
                           </div>
                         </div>
 
-                        <div className="p-3.5 rounded-xl bg-[#07080C] border border-[#1F2230] flex items-center justify-between gap-3">
+                        <div className="p-3.5 rounded-xl bg-[#0b0c12] border border-white/10 flex items-center justify-between gap-3">
                           <div className="min-w-0">
-                            <p className="text-[11px] font-semibold text-slate-400">
+                            <p className="text-[11px] font-semibold text-zinc-400">
                               Active Detected Origin
                             </p>
                             <p className="text-xs sm:text-sm font-mono text-emerald-300 truncate mt-0.5">
@@ -1547,7 +1547,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <div className="space-y-1.5">
                           <label
                             htmlFor="setting-site-url"
-                            className="block text-xs font-semibold text-slate-300"
+                            className="block text-xs font-semibold text-zinc-300"
                           >
                             Optional Site URL Override (Leave blank for automatic detection)
                           </label>
@@ -1559,14 +1559,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               setSettings((s) => ({ ...s, site_url: e.target.value }))
                             }
                             placeholder={runtimeOrigin || 'https://yourdomain.com'}
-                            className="w-full h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                            className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                           />
                         </div>
 
                         <button
                           type="submit"
                           disabled={savingSettings}
-                          className="h-10 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98]"
+                          className="h-10 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98]"
                         >
                           <Save className="w-4 h-4" />
                           {savingSettings ? 'Saving…' : 'Save Domain Override'}
@@ -1598,17 +1598,17 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         },
                       ].map((ep) => (
                         <div key={ep.key} className="space-y-1">
-                          <span className="text-[11px] font-semibold text-slate-400">
+                          <span className="text-[11px] font-semibold text-zinc-400">
                             {ep.label}
                           </span>
                           <div className="flex items-center gap-2">
-                            <code className="flex-1 px-3 py-2 rounded-lg bg-[#050609] border border-[#1F2230] text-[11px] font-mono text-slate-200 truncate">
+                            <code className="flex-1 px-3 py-2 rounded-lg bg-[#09090b] border border-white/10 text-[11px] font-mono text-zinc-200 truncate">
                               {ep.url}
                             </code>
                             <button
                               type="button"
                               onClick={() => handleCopyText(ep.key, ep.url)}
-                              className="h-8 px-2.5 rounded-lg border border-[#242838] bg-[#07080C] hover:bg-white/5 text-xs font-semibold text-cyan-300 inline-flex items-center gap-1 shrink-0"
+                              className="h-8 px-2.5 rounded-lg border border-white/10 bg-[#0b0c12] hover:bg-white/5 text-xs font-semibold text-indigo-300 inline-flex items-center gap-1 shrink-0"
                             >
                               {copiedKey === ep.key ? (
                                 <>
@@ -1632,7 +1632,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <h3 className="text-base font-semibold text-white">
                           Dynamic API Examples (cURL)
                         </h3>
-                        <p className="text-xs text-slate-400">
+                        <p className="text-xs text-zinc-400">
                           Ready-to-run snippets automatically pointed at your live site domain.
                         </p>
                       </div>
@@ -1656,13 +1656,13 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                       ].map((snippet) => (
                         <div key={snippet.key} className="space-y-1.5">
                           <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-300">
+                            <span className="text-xs font-semibold text-zinc-300">
                               {snippet.title}
                             </span>
                             <button
                               type="button"
                               onClick={() => handleCopyText(snippet.key, snippet.code)}
-                              className="text-[11px] font-semibold text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1"
+                              className="text-[11px] font-semibold text-indigo-300 hover:text-indigo-200 inline-flex items-center gap-1"
                             >
                               {copiedKey === snippet.key ? (
                                 <>
@@ -1675,7 +1675,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               )}
                             </button>
                           </div>
-                          <pre className="p-3.5 rounded-xl bg-[#050609] border border-[#1F2230] text-[11px] font-mono text-slate-200 overflow-x-auto leading-relaxed">
+                          <pre className="p-3.5 rounded-xl bg-[#09090b] border border-white/10 text-[11px] font-mono text-zinc-200 overflow-x-auto leading-relaxed">
                             <code>{snippet.code}</code>
                           </pre>
                         </div>
@@ -1700,14 +1700,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         className="space-y-5"
                       >
                         <div className="flex items-center gap-2.5">
-                          <span className="h-9 w-9 rounded-xl bg-cyan-500/15 border border-cyan-400/25 text-cyan-300 flex items-center justify-center">
+                          <span className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center">
                             <SlidersHorizontal className="w-4 h-4" />
                           </span>
                           <div>
                             <h3 className="text-base font-semibold text-white">
                               Server Connection &amp; Gateway Settings
                             </h3>
-                            <p className="text-xs text-slate-400">
+                            <p className="text-xs text-zinc-400">
                               Configure the external Python MTProto bridge (Render / VPS) and
                               TakaPulse billing endpoint.
                             </p>
@@ -1717,10 +1717,10 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <div className="space-y-1.5">
                           <label
                             htmlFor="setting-app-base-url"
-                            className="block text-xs font-semibold text-slate-300"
+                            className="block text-xs font-semibold text-zinc-300"
                           >
                             Python Server Base URL (
-                            <code className="font-mono text-cyan-300">app_base_url</code>)
+                            <code className="font-mono text-indigo-300">app_base_url</code>)
                           </label>
                           <div className="flex flex-col sm:flex-row gap-2">
                             <input
@@ -1735,13 +1735,13 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                 }))
                               }
                               placeholder="https://my-tg-bridge.onrender.com"
-                              className="flex-1 h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                              className="flex-1 h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                             />
                             <button
                               type="button"
                               disabled={probingBridge}
                               onClick={handleProbeBridge}
-                              className="h-11 px-4 rounded-xl border border-[#242838] bg-[#07080C] hover:bg-white/5 disabled:opacity-60 text-xs font-semibold text-cyan-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98]"
+                              className="h-11 px-4 rounded-xl border border-white/10 bg-[#0b0c12] hover:bg-white/5 disabled:opacity-60 text-xs font-semibold text-indigo-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98]"
                             >
                               <Server className="w-4 h-4" />
                               {probingBridge ? 'Pinging...' : 'Test Ping'}
@@ -1752,10 +1752,10 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <div className="space-y-1.5">
                           <label
                             htmlFor="setting-bridge-secret"
-                            className="block text-xs font-semibold text-slate-300"
+                            className="block text-xs font-semibold text-zinc-300"
                           >
                             Internal Bridge Secret (
-                            <code className="font-mono text-cyan-300">X-Bridge-Secret</code>)
+                            <code className="font-mono text-indigo-300">X-Bridge-Secret</code>)
                           </label>
                           <div className="flex flex-col sm:flex-row gap-2">
                             <input
@@ -1768,7 +1768,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                   ? `Configured (${settings.bridge_secret_preview || 'masked'}) — leave blank to keep`
                                   : 'Enter or generate a 16+ char shared secret'
                               }
-                              className="flex-1 h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                              className="flex-1 h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                             />
                             <button
                               type="button"
@@ -1795,7 +1795,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               <button
                                 type="button"
                                 onClick={() => handleCopyText('new_secret', bridgeSecretInput)}
-                                className="inline-flex items-center gap-1 font-semibold text-cyan-300 hover:text-cyan-200 shrink-0"
+                                className="inline-flex items-center gap-1 font-semibold text-indigo-300 hover:text-indigo-200 shrink-0"
                               >
                                 {copiedKey === 'new_secret' ? (
                                   <>
@@ -1814,7 +1814,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <div className="space-y-1.5">
                           <label
                             htmlFor="setting-gateway-url"
-                            className="block text-xs font-semibold text-slate-300"
+                            className="block text-xs font-semibold text-zinc-300"
                           >
                             TakaPulse Payment Gateway Base URL
                           </label>
@@ -1826,11 +1826,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               setSettings((s) => ({ ...s, payment_gateway_url: e.target.value }))
                             }
                             placeholder="https://pay.takapulse.com"
-                            className="w-full h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                           />
-                          <p className="text-[11px] text-slate-500">
-                            Calls <code className="font-mono text-slate-300">POST /api/v1/payment/create</code> with{' '}
-                            <code className="font-mono text-slate-300">X-API-Key</code> (
+                          <p className="text-[11px] text-zinc-500">
+                            Calls <code className="font-mono text-zinc-300">POST /api/v1/payment/create</code> with{' '}
+                            <code className="font-mono text-zinc-300">X-API-Key</code> (
                             {gatewayKeyConfigured ? (
                               <span className="text-emerald-400">API Key configured</span>
                             ) : (
@@ -1844,7 +1844,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                           <div className="space-y-1.5">
                             <label
                               htmlFor="setting-timeout"
-                              className="block text-xs font-semibold text-slate-300"
+                              className="block text-xs font-semibold text-zinc-300"
                             >
                               Bridge Timeout (ms, max 3000)
                             </label>
@@ -1860,14 +1860,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                   mtproto_bridge_timeout_ms: e.target.value,
                                 }))
                               }
-                              className="w-full h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                              className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                             />
                           </div>
 
                           <div className="space-y-1.5">
                             <label
                               htmlFor="setting-batch"
-                              className="block text-xs font-semibold text-slate-300"
+                              className="block text-xs font-semibold text-zinc-300"
                             >
                               Max Tasks per Scheduled Tick
                             </label>
@@ -1880,12 +1880,12 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               onChange={(e) =>
                                 setSettings((s) => ({ ...s, max_cron_batch_size: e.target.value }))
                               }
-                              className="w-full h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                              className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                             />
                           </div>
                         </div>
 
-                        <label className="flex items-center gap-2.5 text-xs text-slate-300 cursor-pointer">
+                        <label className="flex items-center gap-2.5 text-xs text-zinc-300 cursor-pointer">
                           <input
                             type="checkbox"
                             checked={settings.maintenance_mode === '1'}
@@ -1895,7 +1895,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                 maintenance_mode: e.target.checked ? '1' : '0',
                               }))
                             }
-                            className="h-4 w-4 rounded border-[#242838] bg-[#07080C] accent-indigo-500"
+                            className="h-4 w-4 rounded border-white/10 bg-[#0b0c12] accent-indigo-500"
                           />
                           <span>Pause all background dispatching (Maintenance Mode)</span>
                         </label>
@@ -1903,7 +1903,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <button
                           type="submit"
                           disabled={savingSettings}
-                          className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98]"
+                          className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98]"
                         >
                           <Save className="w-4 h-4" />
                           {savingSettings ? 'Saving Settings...' : 'Save Server Connection'}
@@ -1931,7 +1931,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
 
                       <dl className="space-y-3 text-xs">
                         <div className="flex items-center justify-between py-2 border-b border-[#1A1D29]">
-                          <dt className="text-slate-400">Last Latency</dt>
+                          <dt className="text-zinc-400">Last Latency</dt>
                           <dd className="font-mono tabular-nums text-white">
                             {settings.bridge_last_latency_ms
                               ? `${settings.bridge_last_latency_ms} ms`
@@ -1939,24 +1939,24 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                           </dd>
                         </div>
                         <div className="flex items-center justify-between py-2 border-b border-[#1A1D29]">
-                          <dt className="text-slate-400">Last Ping</dt>
-                          <dd className="font-mono text-slate-200">
+                          <dt className="text-zinc-400">Last Ping</dt>
+                          <dd className="font-mono text-zinc-200">
                             {settings.bridge_last_ping_at
                               ? formatRelativeTime(settings.bridge_last_ping_at)
                               : 'Never'}
                           </dd>
                         </div>
                         <div className="flex items-center justify-between py-2 border-b border-[#1A1D29]">
-                          <dt className="text-slate-400">Shared Secret</dt>
-                          <dd className="font-mono text-slate-200">
+                          <dt className="text-zinc-400">Shared Secret</dt>
+                          <dd className="font-mono text-zinc-200">
                             {settings.bridge_secret_configured
                               ? settings.bridge_secret_preview || 'Configured'
                               : 'Missing'}
                           </dd>
                         </div>
                         <div className="space-y-1 pt-1">
-                          <dt className="text-slate-400">Last 5m Scheduled Keep-Alive</dt>
-                          <dd className="p-2.5 rounded-lg bg-[#07080C] border border-[#1F2230] font-mono text-[11px] text-slate-300 leading-relaxed">
+                          <dt className="text-zinc-400">Last 5m Scheduled Keep-Alive</dt>
+                          <dd className="p-2.5 rounded-lg bg-[#0b0c12] border border-white/10 font-mono text-[11px] text-zinc-300 leading-relaxed">
                             {settings.bridge_last_cron_result ||
                               'No automated 5-minute keep-alive ping recorded yet.'}
                           </dd>
@@ -1969,16 +1969,16 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         <KeyRound className="w-4 h-4 text-indigo-400" />
                         Quick Setup Flow
                       </div>
-                      <ol className="space-y-2 text-xs text-slate-400 list-decimal list-inside leading-relaxed">
+                      <ol className="space-y-2 text-xs text-zinc-400 list-decimal list-inside leading-relaxed">
                         <li>
                           Open the <span className="text-white font-semibold">Bridge Code</span> tab
                           and copy all 3 files.
                         </li>
                         <li>
                           Deploy to Render or VPS with{' '}
-                          <code className="font-mono text-cyan-300">TG_API_ID</code>,{' '}
-                          <code className="font-mono text-cyan-300">TG_API_HASH</code>, and{' '}
-                          <code className="font-mono text-cyan-300">BRIDGE_SECRET</code>.
+                          <code className="font-mono text-indigo-300">TG_API_ID</code>,{' '}
+                          <code className="font-mono text-indigo-300">TG_API_HASH</code>, and{' '}
+                          <code className="font-mono text-indigo-300">BRIDGE_SECRET</code>.
                         </li>
                         <li>
                           Paste your service URL above, click{' '}
@@ -1996,16 +1996,16 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
           {tab === 'bridge_code' && (
             <ScrollReveal>
               <ObsidianCard accent="cyan" className="overflow-hidden">
-                <div className="p-5 border-b border-[#1F2230] flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+                <div className="p-5 border-b border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
                   <div className="flex items-start gap-3">
-                    <span className="h-10 w-10 rounded-xl bg-cyan-500/15 border border-cyan-400/25 text-cyan-300 flex items-center justify-center shrink-0">
+                    <span className="h-10 w-10 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0">
                       <Code2 className="w-5 h-5" />
                     </span>
                     <div>
                       <h3 className="text-base font-semibold text-white">
                         Admin Python MTProto Bridge Generator
                       </h3>
-                      <p className="text-xs text-slate-400">
+                      <p className="text-xs text-zinc-400">
                         Deploy this standalone FastAPI + Telethon worker once so end-users can log in
                         with phone number + OTP directly from the web UI without API keys.
                       </p>
@@ -2015,7 +2015,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                   <button
                     type="button"
                     onClick={() => handleCopyText(bridgeFile, activeBridgeFile.code)}
-                    className="h-10 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0 active:scale-[0.98]"
+                    className="h-10 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0 active:scale-[0.98]"
                   >
                     {copiedKey === bridgeFile ? (
                       <>
@@ -2032,7 +2032,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                 </div>
 
                 {/* File selector tabs */}
-                <div className="px-5 pt-3 border-b border-[#1F2230] bg-[#090A0F] flex items-center gap-2 overflow-x-auto no-scrollbar">
+                <div className="px-5 pt-3 border-b border-white/10 bg-white/[0.03] flex items-center gap-2 overflow-x-auto no-scrollbar">
                   {(
                     [
                       { key: 'main_py', label: 'main.py' },
@@ -2047,7 +2047,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         type="button"
                         onClick={() => setBridgeFile(file.key)}
                         className={`relative px-3.5 py-2.5 text-xs font-mono font-semibold whitespace-nowrap transition-colors ${
-                          active ? 'text-cyan-300' : 'text-slate-400 hover:text-slate-200'
+                          active ? 'text-indigo-300' : 'text-zinc-400 hover:text-zinc-200'
                         }`}
                       >
                         {file.label}
@@ -2063,14 +2063,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                   })}
                 </div>
 
-                <div className="px-5 py-2.5 bg-[#07080C] border-b border-[#1A1D29] text-[11px] text-slate-400 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="px-5 py-2.5 bg-[#0b0c12] border-b border-[#1A1D29] text-[11px] text-zinc-400 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <span>{activeBridgeFile.subtitle}</span>
-                  <span className="font-mono text-slate-500">
+                  <span className="font-mono text-zinc-500">
                     Env vars: TG_API_ID · TG_API_HASH · BRIDGE_SECRET
                   </span>
                 </div>
 
-                <pre className="p-5 bg-[#050609] text-xs font-mono text-slate-200 overflow-x-auto max-h-[540px] leading-relaxed">
+                <pre className="p-5 bg-[#09090b] text-xs font-mono text-zinc-200 overflow-x-auto max-h-[540px] leading-relaxed">
                   <code>{activeBridgeFile.code}</code>
                 </pre>
               </ObsidianCard>

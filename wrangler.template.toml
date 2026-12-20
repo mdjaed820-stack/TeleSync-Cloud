@@ -1,6 +1,7 @@
 # TeleSync Cloud — Auto Web Delivery Wrangler Template
-# Placeholders injected at provision time:
-#   __WORKER_NAME__, __D1_NAME__, __D1_ID__, __CUSTOM_DOMAIN__, __R2_PREFIX__
+# Only these placeholders are injected dynamically at provision time:
+#   __WORKER_NAME__, __CUSTOM_DOMAIN__, __D1_NAME__, __D1_ID__,
+#   __DEPLOYMENT_ID__, __R2_PREFIX__, __MASTER_R2_BUCKET__
 
 name = "__WORKER_NAME__"
 main = "worker/index.ts"
@@ -8,27 +9,21 @@ compatibility_date = "2025-05-01"
 compatibility_flags = ["nodejs_compat"]
 
 routes = [
-  { pattern = "__CUSTOM_DOMAIN__/api/*", zone_name = "__CUSTOM_DOMAIN__" }
+  { pattern = "__CUSTOM_DOMAIN__/*", zone_name = "__CUSTOM_DOMAIN__" }
 ]
-
-[vars]
-APP_URL = "https://__CUSTOM_DOMAIN__"
-APP_VERSION = "1.0.0"
-PACKAGE_SLUG = "__PACKAGE_SLUG__"
-MASTER_PANEL_URL = "__MASTER_PANEL_URL__"
-R2_PREFIX = "__R2_PREFIX__"
-R2_MEDIA_PREFIX = "__R2_PREFIX__"
-MTPROTO_BRIDGE_TIMEOUT_MS = "3000"
 
 [[d1_databases]]
 binding = "DB"
+migrations_dir = "migrations"
 database_name = "__D1_NAME__"
 database_id = "__D1_ID__"
-migrations_dir = "migrations"
 
-[[r2_buckets]]
-binding = "MEDIA_BUCKET"
-bucket_name = "__R2_PREFIX__-media"
+[vars]
+DEPLOYMENT_ID = "__DEPLOYMENT_ID__"
+R2_MEDIA_PREFIX = "__R2_PREFIX__"
+MASTER_R2_BUCKET = "__MASTER_R2_BUCKET__"
+APP_VERSION = "1.0.0"
+MTPROTO_BRIDGE_TIMEOUT_MS = "3000"
 
 [triggers]
 crons = ["*/5 * * * *"]

@@ -346,17 +346,17 @@ export default function TeleSyncShell() {
 
   if (!authStatus.loaded) {
     return (
-      <div className="min-h-screen bg-[#050507] flex items-center justify-center p-6">
+      <div className="min-h-screen bg-[#09090b] flex items-center justify-center p-6">
         <div className="w-full max-w-md space-y-5">
           <div className="flex items-center justify-center gap-3 text-sm font-semibold text-white">
             {branding.logo_url ? (
               <img
                 src={branding.logo_url}
                 alt={`${brandName} logo`}
-                className="h-9 w-9 rounded-xl object-contain bg-[#0E0F14] border border-[#242838] p-1"
+                className="h-9 w-9 rounded-xl object-contain bg-[#0f111a] border border-white/10 p-1"
               />
             ) : (
-              <span className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 text-white flex items-center justify-center">
+              <span className="h-9 w-9 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white flex items-center justify-center">
                 <Send className="w-4 h-4" />
               </span>
             )}
@@ -383,7 +383,7 @@ export default function TeleSyncShell() {
   const currentMeta = SECTION_META[activeNav];
 
   return (
-    <div className="min-h-screen bg-[#050507] flex text-slate-100 relative overflow-x-clip">
+    <div className="min-h-screen bg-[#09090b] flex text-zinc-100 relative overflow-x-clip">
       {/* Subtle lightweight ambient radial indigo/cyan glow */}
       <div
         aria-hidden="true"
@@ -396,20 +396,20 @@ export default function TeleSyncShell() {
 
       {/* Desktop Collapsible Left Sidebar */}
       <aside
-        className={`hidden lg:flex flex-col shrink-0 bg-[#08090D] border-r border-[#1F2230] sticky top-0 h-screen z-20 transition-[width] duration-200 ${
+        className={`hidden lg:flex flex-col shrink-0 bg-[#08090D] border-r border-white/10 sticky top-0 h-screen z-20 transition-[width] duration-200 ${
           sidebarCollapsed ? 'w-[76px]' : 'w-64'
         }`}
       >
-        <div className="h-16 px-4 border-b border-[#1F2230] flex items-center justify-between gap-2">
+        <div className="h-16 px-4 border-b border-white/10 flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5 min-w-0">
             {branding.logo_url ? (
               <img
                 src={branding.logo_url}
                 alt={`${brandName} logo`}
-                className="h-8 w-8 rounded-xl object-contain bg-[#0E0F14] border border-[#242838] p-0.5 shrink-0"
+                className="h-8 w-8 rounded-xl object-contain bg-[#0f111a] border border-white/10 p-0.5 shrink-0"
               />
             ) : (
-              <span className="h-8 w-8 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 text-white flex items-center justify-center shrink-0">
+              <span className="h-8 w-8 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white flex items-center justify-center shrink-0">
                 <Send className="w-4 h-4" />
               </span>
             )}
@@ -423,7 +423,7 @@ export default function TeleSyncShell() {
             type="button"
             onClick={() => setSidebarCollapsed((c) => !c)}
             aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-            className="p-2 rounded-lg text-slate-400 hover:text-white hover:bg-white/5 transition-colors shrink-0"
+            className="p-2 rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 transition-colors shrink-0"
           >
             {sidebarCollapsed ? (
               <PanelLeftOpen className="w-4 h-4" />
@@ -446,7 +446,7 @@ export default function TeleSyncShell() {
                 className={`relative w-full min-h-[44px] px-3 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors whitespace-nowrap active:scale-[0.98] ${
                   isActive
                     ? 'text-white font-semibold'
-                    : 'text-slate-400 hover:bg-white/[0.04] hover:text-slate-100'
+                    : 'text-zinc-400 hover:bg-white/[0.04] hover:text-zinc-100'
                 } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
               >
                 {isActive && (
@@ -458,7 +458,7 @@ export default function TeleSyncShell() {
                 )}
                 <Icon
                   className={`relative z-10 w-4 h-4 shrink-0 ${
-                    isActive ? 'text-cyan-300' : 'text-slate-500'
+                    isActive ? 'text-indigo-300' : 'text-zinc-500'
                   }`}
                 />
                 {!sidebarCollapsed && <span className="relative z-10 truncate">{item.label}</span>}
@@ -467,11 +467,11 @@ export default function TeleSyncShell() {
           })}
         </nav>
 
-        <div className="p-3 border-t border-[#1F2230] space-y-2">
+        <div className="p-3 border-t border-white/10 space-y-2">
           {!sidebarCollapsed && (
-            <div className="px-3 py-2.5 rounded-xl bg-[#0E0F14] border border-[#1F2230]">
+            <div className="px-3 py-2.5 rounded-xl bg-[#0f111a] border border-white/10">
               <p className="text-xs font-semibold text-white truncate">{user.display_name}</p>
-              <p className="text-[11px] text-slate-400 truncate mt-0.5">
+              <p className="text-[11px] text-zinc-400 truncate mt-0.5">
                 {user.plan?.name ?? 'Starter Free'} · {user.role === 'admin' ? 'Admin' : 'Member'}
               </p>
             </div>
@@ -480,7 +480,7 @@ export default function TeleSyncShell() {
             type="button"
             onClick={handleSignOut}
             title={sidebarCollapsed ? 'Sign Out' : undefined}
-            className={`w-full min-h-[42px] px-3 rounded-xl text-xs font-semibold text-slate-400 hover:text-rose-300 hover:bg-rose-500/10 flex items-center gap-2.5 transition-colors active:scale-[0.98] whitespace-nowrap ${
+            className={`w-full min-h-[42px] px-3 rounded-xl text-xs font-semibold text-zinc-400 hover:text-rose-300 hover:bg-rose-500/10 flex items-center gap-2.5 transition-colors active:scale-[0.98] whitespace-nowrap ${
               sidebarCollapsed ? 'justify-center px-0' : ''
             }`}
           >
@@ -509,18 +509,18 @@ export default function TeleSyncShell() {
               animate={{ x: 0 }}
               exit={{ x: '-100%' }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 w-72 max-w-[84vw] h-full bg-[#08090D] border-r border-[#1F2230] flex flex-col"
+              className="relative z-10 w-72 max-w-[84vw] h-full bg-[#08090D] border-r border-white/10 flex flex-col"
             >
-              <div className="h-14 px-4 border-b border-[#1F2230] flex items-center justify-between">
+              <div className="h-14 px-4 border-b border-white/10 flex items-center justify-between">
                 <div className="flex items-center gap-2.5 min-w-0">
                   {branding.logo_url ? (
                     <img
                       src={branding.logo_url}
                       alt={`${brandName} logo`}
-                      className="h-8 w-8 rounded-xl object-contain bg-[#0E0F14] border border-[#242838] p-0.5 shrink-0"
+                      className="h-8 w-8 rounded-xl object-contain bg-[#0f111a] border border-white/10 p-0.5 shrink-0"
                     />
                   ) : (
-                    <span className="h-8 w-8 rounded-xl bg-gradient-to-br from-indigo-500 to-cyan-500 text-white flex items-center justify-center shrink-0">
+                    <span className="h-8 w-8 rounded-xl bg-gradient-to-br from-indigo-500 to-violet-500 text-white flex items-center justify-center shrink-0">
                       <Send className="w-4 h-4" />
                     </span>
                   )}
@@ -532,7 +532,7 @@ export default function TeleSyncShell() {
                   type="button"
                   onClick={() => setMobileDrawerOpen(false)}
                   aria-label="Close drawer"
-                  className="p-2 min-h-[44px] min-w-[44px] rounded-lg text-slate-400 hover:text-white hover:bg-white/5 flex items-center justify-center"
+                  className="p-2 min-h-[44px] min-w-[44px] rounded-lg text-zinc-400 hover:text-white hover:bg-white/5 flex items-center justify-center"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -550,12 +550,12 @@ export default function TeleSyncShell() {
                       className={`w-full min-h-[46px] px-3.5 rounded-xl text-sm font-medium flex items-center gap-3 transition-colors active:scale-[0.98] ${
                         isActive
                           ? 'bg-indigo-500/20 border border-indigo-400/35 text-white font-semibold'
-                          : 'text-slate-300 hover:bg-white/5'
+                          : 'text-zinc-300 hover:bg-white/5'
                       }`}
                     >
                       <Icon
                         className={`w-4 h-4 shrink-0 ${
-                          isActive ? 'text-cyan-300' : 'text-slate-500'
+                          isActive ? 'text-indigo-300' : 'text-zinc-500'
                         }`}
                       />
                       <span>{item.label}</span>
@@ -564,15 +564,15 @@ export default function TeleSyncShell() {
                 })}
               </nav>
 
-              <div className="p-4 border-t border-[#1F2230] space-y-3">
+              <div className="p-4 border-t border-white/10 space-y-3">
                 <div>
                   <p className="text-xs font-semibold text-white truncate">{user.display_name}</p>
-                  <p className="text-[11px] text-slate-400 truncate">{user.email}</p>
+                  <p className="text-[11px] text-zinc-400 truncate">{user.email}</p>
                 </div>
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-[#242838] text-xs font-semibold text-rose-300 hover:bg-rose-500/10 flex items-center justify-center gap-2"
+                  className="w-full min-h-[44px] px-3.5 rounded-xl border border-white/10 text-xs font-semibold text-rose-300 hover:bg-rose-500/10 flex items-center justify-center gap-2"
                 >
                   <LogOut className="w-4 h-4" />
                   Sign Out
@@ -589,8 +589,8 @@ export default function TeleSyncShell() {
         <header
           className={`sticky top-0 z-30 border-b px-4 sm:px-6 flex items-center justify-between gap-3 transition-[height,background-color,border-color] duration-200 ${
             headerCompact
-              ? 'h-14 bg-[#07080C]/92 backdrop-blur-md border-[#262B3D] shadow-lg shadow-black/40'
-              : 'h-16 bg-[#050507]/80 backdrop-blur-xs border-[#1F2230]'
+              ? 'h-14 bg-[#0b0c12]/90 backdrop-blur-xl border-white/10 shadow-lg shadow-black/40'
+              : 'h-16 bg-[#09090b]/80 backdrop-blur-sm border-white/10'
           }`}
         >
           <div className="flex items-center gap-3 min-w-0">
@@ -598,7 +598,7 @@ export default function TeleSyncShell() {
               type="button"
               onClick={() => setMobileDrawerOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden -ml-2 p-2 min-h-[44px] min-w-[44px] rounded-xl text-slate-300 hover:text-white hover:bg-white/5 flex items-center justify-center shrink-0"
+              className="lg:hidden -ml-2 p-2 min-h-[44px] min-w-[44px] rounded-xl text-zinc-300 hover:text-white hover:bg-white/5 flex items-center justify-center shrink-0"
             >
               <Menu className="w-5 h-5" />
             </button>
@@ -606,7 +606,7 @@ export default function TeleSyncShell() {
               <img
                 src={branding.logo_url}
                 alt={`${brandName} logo`}
-                className="lg:hidden h-7 w-7 rounded-lg object-contain bg-[#0E0F14] border border-[#242838] p-0.5 shrink-0"
+                className="lg:hidden h-7 w-7 rounded-lg object-contain bg-[#0f111a] border border-white/10 p-0.5 shrink-0"
               />
             )}
             <div className="min-w-0">
@@ -614,7 +614,7 @@ export default function TeleSyncShell() {
                 {currentMeta.title}
               </h1>
               {!headerCompact && (
-                <p className="hidden sm:block text-xs text-slate-400 truncate">
+                <p className="hidden sm:block text-xs text-zinc-400 truncate">
                   {currentMeta.subtitle}
                 </p>
               )}
@@ -627,11 +627,11 @@ export default function TeleSyncShell() {
               type="button"
               onClick={() => setCommandBarOpen(true)}
               aria-label="Open Quick Command Bar (Ctrl+K)"
-              className="h-10 px-2.5 sm:px-3 rounded-xl bg-[#0E0F14] hover:bg-[#151822] border border-[#242838] text-slate-300 hover:text-white text-xs font-medium inline-flex items-center gap-2 transition-colors active:scale-[0.98]"
+              className="h-10 px-2.5 sm:px-3 rounded-xl bg-[#0f111a] hover:bg-white/[0.06] border border-white/10 text-zinc-300 hover:text-white text-xs font-medium inline-flex items-center gap-2 transition-colors active:scale-[0.98]"
             >
-              <Search className="w-4 h-4 text-cyan-400 shrink-0" />
-              <span className="hidden md:inline text-slate-400">Jump to…</span>
-              <kbd className="hidden sm:inline font-mono text-[10px] text-slate-400 px-1.5 py-0.5 rounded bg-[#050507] border border-[#1F2230]">
+              <Search className="w-4 h-4 text-indigo-400 shrink-0" />
+              <span className="hidden md:inline text-zinc-400">Jump to…</span>
+              <kbd className="hidden sm:inline font-mono text-[10px] text-zinc-400 px-1.5 py-0.5 rounded bg-[#09090b] border border-white/10">
                 Ctrl K
               </kbd>
             </button>
@@ -642,7 +642,7 @@ export default function TeleSyncShell() {
                 setActiveNav('tasks');
                 setOpenCreateTaskModal(true);
               }}
-              className="px-3.5 sm:px-4 h-10 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-transform whitespace-nowrap shrink-0"
+              className="px-3.5 sm:px-4 h-10 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-transform whitespace-nowrap shrink-0"
             >
               <Plus className="w-4 h-4" />
               <span>New Auto-Post</span>
@@ -659,7 +659,7 @@ export default function TeleSyncShell() {
               exit={{ opacity: 0, y: -12 }}
               transition={{ duration: 0.18 }}
               role="status"
-              className="fixed top-20 right-5 z-50 px-4 py-2.5 rounded-xl bg-[#0E0F14] border border-emerald-400/40 text-emerald-300 text-xs font-semibold shadow-xl shadow-black/60 inline-flex items-center gap-2"
+              className="fixed top-20 right-5 z-50 px-4 py-2.5 rounded-xl bg-[#0f111a] border border-emerald-400/40 text-emerald-300 text-xs font-semibold shadow-xl shadow-black/60 inline-flex items-center gap-2"
             >
               <Check className="w-4 h-4 text-emerald-400" />
               <span>Workspace status summary copied to clipboard</span>
@@ -762,8 +762,8 @@ export default function TeleSyncShell() {
         </main>
 
         {/* Clean Customer-Friendly Footer */}
-        <footer className="border-t border-[#1F2230] bg-[#07080C] px-4 sm:px-6 py-4">
-          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+        <footer className="border-t border-white/10 bg-[#0b0c12] px-4 sm:px-6 py-4">
+          <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-zinc-500">
             <div className="flex items-center gap-2">
               {branding.logo_url && (
                 <img

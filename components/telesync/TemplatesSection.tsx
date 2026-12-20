@@ -208,7 +208,7 @@ export default function TemplatesSection({
       {/* Template Composer + Live Preview */}
       <ScrollReveal>
         <ObsidianCard accent="indigo" className="p-5 sm:p-6">
-          <div className="flex items-center justify-between gap-3 pb-4 border-b border-[#1F2230]">
+          <div className="flex items-center justify-between gap-3 pb-4 border-b border-white/10">
             <div className="flex items-center gap-3">
               <span className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0">
                 <FileText className="w-4 h-4" />
@@ -217,7 +217,7 @@ export default function TemplatesSection({
                 <h2 className="text-base font-semibold text-white">
                   {editingId ? 'Edit Saved Template' : 'Create Reusable Post Template'}
                 </h2>
-                <p className="text-xs text-slate-400 mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   Save promo captions, Spintax drafts, media links, and button layouts once — attach
                   to multiple tasks in 1 click.
                 </p>
@@ -227,7 +227,7 @@ export default function TemplatesSection({
               <button
                 type="button"
                 onClick={resetForm}
-                className="px-3 py-1.5 rounded-xl border border-[#242838] text-xs font-semibold text-slate-300 hover:bg-white/5"
+                className="px-3 py-1.5 rounded-xl border border-white/10 text-xs font-semibold text-zinc-300 hover:bg-white/5"
               >
                 Cancel Edit
               </button>
@@ -238,7 +238,7 @@ export default function TemplatesSection({
             <form onSubmit={handleSaveTemplate} className="lg:col-span-7 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="space-y-1.5">
-                  <label htmlFor="tpl-name" className="block text-xs font-semibold text-slate-300">
+                  <label htmlFor="tpl-name" className="block text-xs font-semibold text-zinc-300">
                     Template Name
                   </label>
                   <input
@@ -248,14 +248,14 @@ export default function TemplatesSection({
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     placeholder="Weekend Flash Sale Caption"
-                    className="w-full h-11 px-3.5 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full h-11 px-3.5 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
 
                 <div className="space-y-1.5">
                   <label
                     htmlFor="tpl-category"
-                    className="block text-xs font-semibold text-slate-300"
+                    className="block text-xs font-semibold text-zinc-300"
                   >
                     Category
                   </label>
@@ -263,7 +263,7 @@ export default function TemplatesSection({
                     id="tpl-category"
                     value={category}
                     onChange={(e) => setCategory(e.target.value as TemplateCategory)}
-                    className="w-full h-11 px-3 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full h-11 px-3 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="promo">Promo Offer</option>
                     <option value="announcement">Announcement</option>
@@ -274,7 +274,7 @@ export default function TemplatesSection({
               </div>
 
               <div className="space-y-1.5">
-                <label htmlFor="tpl-body" className="block text-xs font-semibold text-slate-300">
+                <label htmlFor="tpl-body" className="block text-xs font-semibold text-zinc-300">
                   Message Draft & Spintax Caption
                 </label>
                 <textarea
@@ -284,7 +284,7 @@ export default function TemplatesSection({
                   value={bodyTemplate}
                   onChange={(e) => setBodyTemplate(e.target.value)}
                   placeholder="{Hi|Hello|Hey} team! Check out our {latest|new|featured} announcement."
-                  className="w-full p-3 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-slate-100 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                  className="w-full p-3 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-zinc-100 placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                 />
               </div>
 
@@ -292,7 +292,7 @@ export default function TemplatesSection({
                 <div className="space-y-1.5">
                   <label
                     htmlFor="tpl-media-type"
-                    className="block text-xs font-semibold text-slate-300"
+                    className="block text-xs font-semibold text-zinc-300"
                   >
                     Media Attachment
                   </label>
@@ -300,7 +300,7 @@ export default function TemplatesSection({
                     id="tpl-media-type"
                     value={mediaType}
                     onChange={(e) => setMediaType(e.target.value as MediaType)}
-                    className="w-full h-11 px-3 text-sm bg-[#07080C] border border-[#242838] rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full h-11 px-3 text-sm bg-[#0b0c12] border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   >
                     <option value="none">Text Only</option>
                     <option value="image">Image + Caption</option>
@@ -311,7 +311,7 @@ export default function TemplatesSection({
                 <div className="sm:col-span-2 space-y-1.5">
                   <label
                     htmlFor="tpl-media-url"
-                    className="block text-xs font-semibold text-slate-300"
+                    className="block text-xs font-semibold text-zinc-300"
                   >
                     Media Link (https://)
                   </label>
@@ -322,14 +322,14 @@ export default function TemplatesSection({
                     value={mediaUrl}
                     onChange={(e) => setMediaUrl(e.target.value)}
                     placeholder="https://cdn.example.com/banner.jpg"
-                    className="w-full h-11 px-3.5 text-sm font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 disabled:opacity-40 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                 </div>
               </div>
 
               {/* Inline Button Layout Builder */}
               <div className="space-y-2.5 pt-1">
-                <span className="block text-xs font-semibold text-slate-300">
+                <span className="block text-xs font-semibold text-zinc-300">
                   Inline Buttons ({buttons.length} / 6)
                 </span>
                 <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -338,19 +338,19 @@ export default function TemplatesSection({
                     value={newBtnLabel}
                     onChange={(e) => setNewBtnLabel(e.target.value)}
                     placeholder="Button text (e.g. Shop Now)"
-                    className="sm:col-span-5 h-10 px-3 text-xs bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="sm:col-span-5 h-10 px-3 text-xs bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                   <input
                     type="url"
                     value={newBtnUrl}
                     onChange={(e) => setNewBtnUrl(e.target.value)}
                     placeholder="https://yourstore.com/deal"
-                    className="sm:col-span-5 h-10 px-3 text-xs font-mono bg-[#07080C] border border-[#242838] rounded-xl text-white placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                    className="sm:col-span-5 h-10 px-3 text-xs font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
                   />
                   <button
                     type="button"
                     onClick={handleAddButton}
-                    className="sm:col-span-2 h-10 px-3 rounded-xl bg-[#1A1E2B] hover:bg-[#23283A] border border-[#2A3044] text-white text-xs font-semibold inline-flex items-center justify-center gap-1 active:scale-[0.98]"
+                    className="sm:col-span-2 h-10 px-3 rounded-xl bg-white/[0.06] hover:bg-white/[0.1] border border-white/15 text-white text-xs font-semibold inline-flex items-center justify-center gap-1 active:scale-[0.98]"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Add
@@ -358,21 +358,21 @@ export default function TemplatesSection({
                 </div>
 
                 {buttons.length > 0 && (
-                  <div className="divide-y divide-[#1F2230] border border-[#1F2230] bg-[#07080C] rounded-xl">
+                  <div className="divide-y divide-white/10 border border-white/10 bg-[#0b0c12] rounded-xl">
                     {buttons.map((btn, idx) => (
                       <div
                         key={`${btn.label}-${idx}`}
                         className="px-3 py-2 flex items-center justify-between gap-2 text-xs"
                       >
                         <div className="min-w-0 truncate">
-                          <span className="font-semibold text-slate-200">{btn.label}</span>{' '}
-                          <span className="font-mono text-slate-500">· {btn.url}</span>
+                          <span className="font-semibold text-zinc-200">{btn.label}</span>{' '}
+                          <span className="font-mono text-zinc-500">· {btn.url}</span>
                         </div>
                         <button
                           type="button"
                           aria-label={`Remove button ${btn.label}`}
                           onClick={() => setButtons((prev) => prev.filter((_, i) => i !== idx))}
-                          className="p-1 text-slate-400 hover:text-rose-400"
+                          className="p-1 text-zinc-400 hover:text-rose-400"
                         >
                           <X className="w-4 h-4" />
                         </button>
@@ -385,7 +385,7 @@ export default function TemplatesSection({
               <button
                 type="submit"
                 disabled={submitting}
-                className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-cyan-600 hover:from-indigo-500 hover:to-cyan-500 disabled:opacity-60 active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center gap-2 transition-transform"
+                className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center gap-2 transition-transform"
               >
                 <BookmarkPlus className="w-4 h-4" />
                 {submitting
@@ -413,7 +413,7 @@ export default function TemplatesSection({
       <section className="space-y-4">
         <div>
           <h2 className="text-base font-semibold text-white">Saved Templates Library</h2>
-          <p className="text-xs text-slate-400 tabular-nums mt-0.5">
+          <p className="text-xs text-zinc-400 tabular-nums mt-0.5">
             {templates.length} reusable draft{templates.length === 1 ? '' : 's'} ready for 1-click
             attachment
           </p>
@@ -421,8 +421,8 @@ export default function TemplatesSection({
 
         {templates.length === 0 ? (
           <ObsidianCard accent="cyan" className="p-10 text-center space-y-2">
-            <p className="text-sm font-semibold text-slate-200">No saved templates yet</p>
-            <p className="text-xs text-slate-400 max-w-md mx-auto">
+            <p className="text-sm font-semibold text-zinc-200">No saved templates yet</p>
+            <p className="text-xs text-zinc-400 max-w-md mx-auto">
               Create your first reusable promo caption or announcement above, then apply it across
               multiple auto-post tasks with a single click.
             </p>
@@ -442,7 +442,7 @@ export default function TemplatesSection({
                     <div className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <h3 className="text-sm font-bold text-white truncate">{tpl.name}</h3>
-                        <p className="text-xs text-slate-400 tabular-nums mt-0.5">
+                        <p className="text-xs text-zinc-400 tabular-nums mt-0.5">
                           {CATEGORY_LABELS[tpl.category]}
                           {tpl.media_type !== 'none' ? ` · ${tpl.media_type}` : ''}
                           {tpl.buttons.length > 0
@@ -456,7 +456,7 @@ export default function TemplatesSection({
                           type="button"
                           onClick={() => startEditing(tpl)}
                           aria-label={`Edit ${tpl.name}`}
-                          className="p-2 min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:text-cyan-300 hover:bg-white/5 flex items-center justify-center"
+                          className="p-2 min-h-[36px] min-w-[36px] rounded-lg text-zinc-400 hover:text-indigo-300 hover:bg-white/5 flex items-center justify-center"
                         >
                           <Edit3 className="w-4 h-4" />
                         </button>
@@ -464,20 +464,20 @@ export default function TemplatesSection({
                           type="button"
                           onClick={() => handleDelete(tpl)}
                           aria-label={`Delete ${tpl.name}`}
-                          className="p-2 min-h-[36px] min-w-[36px] rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center"
+                          className="p-2 min-h-[36px] min-w-[36px] rounded-lg text-zinc-400 hover:text-rose-400 hover:bg-rose-500/10 flex items-center justify-center"
                         >
                           <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
 
-                    <p className="text-xs font-mono text-slate-300 bg-[#07080C] border border-[#1F2230] rounded-xl p-3 line-clamp-3">
+                    <p className="text-xs font-mono text-zinc-300 bg-[#0b0c12] border border-white/10 rounded-xl p-3 line-clamp-3">
                       {tpl.body_template}
                     </p>
                   </div>
 
                   {/* 1-Click Attach / Use Controls */}
-                  <div className="pt-3 border-t border-[#1F2230] space-y-2.5">
+                  <div className="pt-3 border-t border-white/10 space-y-2.5">
                     <button
                       type="button"
                       onClick={() => onUseTemplateInNewTask(tpl)}
@@ -495,7 +495,7 @@ export default function TemplatesSection({
                           onChange={(e) =>
                             setAttachSelection((prev) => ({ ...prev, [tpl.id]: e.target.value }))
                           }
-                          className="flex-1 h-9 px-2.5 text-xs bg-[#07080C] border border-[#242838] text-slate-200 rounded-xl"
+                          className="flex-1 h-9 px-2.5 text-xs bg-[#0b0c12] border border-white/10 text-zinc-200 rounded-xl"
                         >
                           {tasks.map((t) => (
                             <option key={t.id} value={t.id}>
@@ -507,7 +507,7 @@ export default function TemplatesSection({
                           type="button"
                           disabled={attachingId === tpl.id}
                           onClick={() => handleAttachToTask(tpl)}
-                          className="h-9 px-3 rounded-xl border border-[#242838] bg-[#07080C] hover:bg-white/5 text-xs font-semibold text-cyan-300 inline-flex items-center gap-1 active:scale-[0.98] whitespace-nowrap shrink-0"
+                          className="h-9 px-3 rounded-xl border border-white/10 bg-[#0b0c12] hover:bg-white/5 text-xs font-semibold text-indigo-300 inline-flex items-center gap-1 active:scale-[0.98] whitespace-nowrap shrink-0"
                         >
                           {attachingId === tpl.id ? (
                             <Check className="w-3.5 h-3.5 text-emerald-400" />
