@@ -132,6 +132,7 @@ jobs:
         id: d1
         env:
           DEPLOYMENT_ID: ${{ inputs.deployment_id }}
+          MASTER_BRIDGE_URL: ${{ secrets.MASTER_BRIDGE_URL }}
         run: |
           set -euo pipefail
           echo "STEP_ERROR=D1 database provisioning or migration failed" >> "$GITHUB_ENV"
@@ -166,6 +167,10 @@ jobs:
               .trim()
               .replace(/^https?:\/\//i, "")
               .replace(/\/+$/, "");
+            const bridgeUrl = (
+              String(process.env.MASTER_BRIDGE_URL || "").trim() ||
+              "https://bridge-five-blue.vercel.app"
+            ).replace(/\/+$/, "");
             const replacements = {
               "__WORKER_NAME__": process.env.WORKER_NAME || "",
               "__CUSTOM_DOMAIN__": customDomain,
@@ -185,6 +190,13 @@ jobs:
               output = output.replace(/^workers_dev\s*=\s*true$/m, `workers_dev = true\n${routesLine}`);
             }
 
+            const bridgeVarLine = `BRIDGE_URL = ${JSON.stringify(bridgeUrl)}`;
+            if (/^BRIDGE_URL\s*=.*$/m.test(output)) {
+              output = output.replace(/^BRIDGE_URL\s*=.*$/m, bridgeVarLine);
+            } else {
+              output = output.replace(/^\[vars\]\s*$/m, `[vars]\n${bridgeVarLine}`);
+            }
+
             fs.writeFileSync("wrangler.toml", output, "utf8");
           '
 
@@ -196,10 +208,16 @@ jobs:
 
       - name: Deploy Worker
         id: deploy
+        env:
+          MASTER_BRIDGE_SECRET: ${{ secrets.MASTER_BRIDGE_SECRET }}
         run: |
           set -euo pipefail
           echo "STEP_ERROR=Worker deployment failed" >> "$GITHUB_ENV"
           npx --yes wrangler deploy
+          if [ -n "${MASTER_BRIDGE_SECRET:-}" ]; then
+            echo "::add-mask::${MASTER_BRIDGE_SECRET}"
+            printf '%s' "$MASTER_BRIDGE_SECRET" | npx --yes wrangler secret put BRIDGE_SECRET
+          fi
           sed -i '/^STEP_ERROR=/d' "$GITHUB_ENV" || true
 
       - name: Report Deployment Status Callback

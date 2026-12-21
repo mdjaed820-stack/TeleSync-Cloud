@@ -143,6 +143,8 @@ export function parseActiveDaysJson(raw?: string | null): WeekdayKey[] {
   }
 }
 
+const DEFAULT_BRIDGE_URL = 'https://bridge-five-blue.vercel.app';
+
 /**
  * Resolves the internal MTProto bridge strictly from backend Worker env vars.
  * Never reads editable D1 settings and never exposes values to the frontend.
@@ -150,7 +152,9 @@ export function parseActiveDaysJson(raw?: string | null): WeekdayKey[] {
 export async function resolveBridgeConnection(
   env: WorkerBindings
 ): Promise<BridgeConnectionConfig> {
-  const baseUrl = (env.BRIDGE_URL || env.MTPROTO_BRIDGE_URL || '').trim().replace(/\/+$/, '');
+  const baseUrl = (env.BRIDGE_URL || env.MTPROTO_BRIDGE_URL || DEFAULT_BRIDGE_URL)
+    .trim()
+    .replace(/\/+$/, '');
   const secret = (env.BRIDGE_SECRET || env.MTPROTO_BRIDGE_SECRET || '').trim();
   const timeoutMs = Math.max(500, Math.min(3000, Number(env.MTPROTO_BRIDGE_TIMEOUT_MS) || 3000));
 
