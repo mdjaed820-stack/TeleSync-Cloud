@@ -171,12 +171,12 @@ export async function resolveBridgeConnection(
  * Reads optional admin-configured bridge timeout from D1 settings (clamped 500..15000ms),
  * falling back to the provided default.
  */
-export async function resolveConfiguredBridgeTimeoutMs(
-  env: WorkerBindings,
+async function resolveConfiguredBridgeTimeoutMsFromDb(
+  db: D1DatabaseLike,
   fallbackMs: number = DEFAULT_BRIDGE_DISPATCH_TIMEOUT_MS
 ): Promise<number> {
   try {
-    const row = await env.DB.prepare('SELECT value FROM settings WHERE key = ?')
+    const row = await db.prepare('SELECT value FROM settings WHERE key = ?')
       .bind('mtproto_bridge_timeout_ms')
       .first<{ value: string }>();
     const parsed = Number(row?.value);
@@ -187,6 +187,13 @@ export async function resolveConfiguredBridgeTimeoutMs(
     // Fall back safely if settings table read fails
   }
   return Math.max(500, Math.min(MAX_BRIDGE_TIMEOUT_MS, Math.round(fallbackMs)));
+}
+
+export async function resolveConfiguredBridgeTimeoutMs(
+  env: WorkerBindings,
+  fallbackMs: number = DEFAULT_BRIDGE_DISPATCH_TIMEOUT_MS
+): Promise<number> {
+  return resolveConfiguredBridgeTimeoutMsFromDb(env.DB, fallbackMs);
 }
 
 /**
@@ -479,7 +486,7 @@ async function callMtprotoBridge(
   }
 
   const controller = new AbortController();
-  const clampedTimeout = await resolveConfiguredBridgeTimeoutMs(env, conn.timeoutMs);
+  const clampedTimeout = await resolveConfiguredBridgeTimeoutMsFromDb(db, conn.timeoutMs);
   const timer = setTimeout(() => controller.abort(), clampedTimeout);
 
   try {
