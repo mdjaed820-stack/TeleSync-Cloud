@@ -15,6 +15,8 @@ function getRuntimeEnv(): WorkerBindings {
     ENCRYPTION_KEY: process.env.ENCRYPTION_KEY,
     SESSION_SECRET: process.env.SESSION_SECRET,
     ADMIN_PASSCODE: process.env.ADMIN_PASSCODE,
+    BRIDGE_URL: process.env.BRIDGE_URL,
+    BRIDGE_SECRET: process.env.BRIDGE_SECRET,
     MTPROTO_BRIDGE_URL: process.env.MTPROTO_BRIDGE_URL,
     MTPROTO_BRIDGE_SECRET: process.env.MTPROTO_BRIDGE_SECRET,
     MTPROTO_BRIDGE_TIMEOUT_MS: process.env.MTPROTO_BRIDGE_TIMEOUT_MS || '3000',

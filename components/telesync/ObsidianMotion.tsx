@@ -59,7 +59,7 @@ export function ObsidianCard({
       id={id}
       className={`relative rounded-2xl bg-white/[0.03] border border-white/10 backdrop-blur-sm shadow-xl shadow-black/30 ${
         hoverable
-          ? 'transition-[transform,border-color,background-color] duration-200 ease-out will-change-transform hover:-translate-y-0.5 hover:bg-white/[0.05] hover:border-indigo-400/30'
+          ? 'transition-[transform,border-color,background-color] duration-150 ease-out will-change-transform hover:-translate-y-0.5 hover:bg-white/[0.05] hover:border-indigo-400/30'
           : ''
       } ${className}`}
     >
@@ -110,9 +110,9 @@ export function ScrollReveal({ delayMs = 0, className = '', children }: ScrollRe
   return (
     <div
       ref={ref}
-      style={delayMs > 0 ? { transitionDelay: `${Math.min(delayMs, 240)}ms` } : undefined}
-      className={`transition-[opacity,transform] duration-300 ease-out will-change-transform ${
-        visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-2'
+      style={delayMs > 0 ? { transitionDelay: `${Math.min(delayMs, 80)}ms` } : undefined}
+      className={`transition-[opacity,transform] duration-150 ease-out will-change-transform ${
+        visible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-1.5'
       } ${className}`}
     >
       {children}

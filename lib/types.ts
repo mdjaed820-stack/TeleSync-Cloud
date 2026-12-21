@@ -12,6 +12,22 @@ export type MediaType = 'none' | 'image' | 'video';
 export type TemplateCategory = 'promo' | 'announcement' | 'digest' | 'alert';
 export type GroupHealthStatus = 'healthy' | 'slow_mode' | 'muted_failed';
 export type WeekdayKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+export type ScheduleType = 'interval' | 'daily_time';
+
+export interface ScheduleRow {
+  id: string;
+  task_id: string;
+  user_id: string;
+  schedule_type: ScheduleType;
+  interval_minutes: number;
+  daily_time: string | null;
+  timezone: string;
+  cron_slot: string;
+  status: TaskStatus;
+  next_run_at: string;
+  last_run_at: string | null;
+  updated_at: string;
+}
 
 export interface PostButton {
   label: string;
@@ -108,6 +124,9 @@ export interface AutopostTask {
   buttons?: PostButton[];
   spintax_enabled: number;
   interval_minutes: number;
+  schedule_type?: ScheduleType;
+  daily_time?: string | null;
+  cron_slot?: string;
   anti_ban_min_sec: number;
   anti_ban_max_sec: number;
   quiet_hours_enabled?: number;
@@ -185,12 +204,7 @@ export interface PlatformSettings {
   google_client_secret?: string;
   google_client_secret_configured?: boolean;
   google_client_secret_preview?: string;
-  app_base_url: string;
-  mtproto_bridge_url: string;
-  bridge_secret?: string;
-  bridge_secret_configured?: boolean;
-  bridge_secret_preview?: string;
-  bridge_last_status?: 'online' | 'offline' | 'unconfigured' | string;
+  bridge_last_status?: 'connected' | 'offline' | 'unconfigured' | string;
   bridge_last_latency_ms?: string;
   bridge_last_ping_at?: string;
   bridge_last_cron_result?: string;
@@ -201,9 +215,24 @@ export interface PlatformSettings {
   maintenance_mode: string;
 }
 
+export interface BridgeHealthPublic {
+  ok: boolean;
+  status: 'connected' | 'offline';
+  latencyMs: number;
+  lastCheckedAt: string;
+}
+
+export interface TakaPulsePaymentSettings {
+  takapulse_enabled: '0' | '1' | string;
+  takapulse_base_url: string;
+  has_brand_key: boolean;
+  brand_key_preview?: string;
+  detected_origin?: string;
+}
+
 export interface KeepAlivePingResult {
   ok: boolean;
-  status: 'online' | 'offline' | 'unconfigured';
+  status: 'connected' | 'offline' | 'online' | 'unconfigured';
   httpStatus?: number;
   latencyMs: number;
   lastPingAt: string;
@@ -218,6 +247,19 @@ export interface AdminUpdateStatus {
   release_notes: string;
   checked_at: string;
   can_trigger_update: boolean;
+}
+
+export type SystemLogLevel = 'info' | 'warn' | 'error';
+export type SystemLogCategory = 'general' | 'auth' | 'dispatch' | 'bridge' | 'admin' | 'cron';
+
+export interface SystemLog {
+  id: number;
+  level: SystemLogLevel;
+  category: SystemLogCategory;
+  message: string;
+  meta_json: string | null;
+  user_id: string | null;
+  created_at: string;
 }
 
 export interface AuthSessionPayload {
@@ -237,6 +279,9 @@ export interface D1PreparedStatementLike {
 
 export interface D1DatabaseLike {
   prepare(query: string): D1PreparedStatementLike;
+  batch?<T = Record<string, unknown>>(
+    statements: D1PreparedStatementLike[]
+  ): Promise<Array<{ results: T[]; success: boolean }>>;
 }
 
 export interface R2ObjectBodyLike {
@@ -270,6 +315,8 @@ export interface WorkerBindings {
   ENCRYPTION_KEY?: string;
   SESSION_SECRET?: string;
   ADMIN_PASSCODE?: string;
+  BRIDGE_URL?: string;
+  BRIDGE_SECRET?: string;
   MTPROTO_BRIDGE_URL?: string;
   MTPROTO_BRIDGE_SECRET?: string;
   MTPROTO_BRIDGE_TIMEOUT_MS?: string;

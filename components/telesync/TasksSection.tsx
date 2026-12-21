@@ -31,6 +31,7 @@ import type {
   MediaType,
   PostButton,
   PostTemplate,
+  ScheduleType,
   SourceType,
   TargetGroup,
   TgAccountPublic,
@@ -94,9 +95,11 @@ export default function TasksSection({
   const [btnUrl, setBtnUrl] = useState('');
 
   const [spintaxEnabled, setSpintaxEnabled] = useState(true);
+  const [scheduleType, setScheduleType] = useState<ScheduleType>('interval');
   const [intervalMinutes, setIntervalMinutes] = useState(
     Math.max(15, user.plan?.min_interval_minutes ?? 15)
   );
+  const [dailyTime, setDailyTime] = useState('14:30');
   const [antiBanMinSec, setAntiBanMinSec] = useState(3);
   const [antiBanMaxSec, setAntiBanMaxSec] = useState(12);
 
@@ -190,7 +193,9 @@ export default function TasksSection({
     setMediaUrl(task.media_url || '');
     setButtons(task.buttons || []);
     setSpintaxEnabled(task.spintax_enabled === 1);
+    setScheduleType(task.schedule_type || 'interval');
     setIntervalMinutes(task.interval_minutes);
+    setDailyTime(task.daily_time || '14:30');
     setAntiBanMinSec(task.anti_ban_min_sec);
     setAntiBanMaxSec(task.anti_ban_max_sec);
     setQuietHoursEnabled(task.quiet_hours_enabled === 1);
@@ -283,7 +288,9 @@ export default function TasksSection({
         mediaUrl: mediaType === 'none' ? '' : mediaUrl,
         buttons,
         spintaxEnabled,
+        scheduleType,
         intervalMinutes,
+        dailyTime: scheduleType === 'daily_time' ? dailyTime : null,
         antiBanMinSec,
         antiBanMaxSec,
         quietHoursEnabled,
@@ -546,9 +553,11 @@ export default function TasksSection({
                               ? 'Saved Messages'
                               : task.source_ref}
                           </span>{' '}
-                          · {task.mode === 'forward' ? 'Forward' : 'Copy'} · Every{' '}
-                          {formatIntervalLabel(task.interval_minutes)} · Anti-Ban{' '}
-                          {task.anti_ban_min_sec}–{task.anti_ban_max_sec}s
+                          · {task.mode === 'forward' ? 'Forward' : 'Copy'} ·{' '}
+                          {task.schedule_type === 'daily_time' && task.daily_time
+                            ? `Daily at ${formatTime12h(task.daily_time)}`
+                            : `Every ${formatIntervalLabel(task.interval_minutes)}`}{' '}
+                          · Anti-Ban {task.anti_ban_min_sec}–{task.anti_ban_max_sec}s
                           {task.sandbox_mode === 1 ? ' · Safe Dry-Run' : ''}
                         </p>
 
@@ -927,32 +936,91 @@ export default function TasksSection({
                       </div>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <span className="block text-xs font-semibold text-zinc-300">
-                        Posting Interval
-                      </span>
-                      <div className="grid grid-cols-6 gap-1 p-1 bg-[#0b0c12] border border-white/10 rounded-xl">
-                        {INTERVAL_OPTIONS.map((opt) => {
-                          const locked = opt.minutes < minAllowedInterval;
-                          return (
-                            <button
-                              key={opt.minutes}
-                              type="button"
-                              disabled={locked}
-                              onClick={() => setIntervalMinutes(opt.minutes)}
-                              className={`py-2 min-h-[40px] rounded-lg text-xs font-semibold tabular-nums transition-colors ${
-                                intervalMinutes === opt.minutes
-                                  ? 'bg-indigo-600 text-white'
-                                  : locked
-                                    ? 'text-slate-600 cursor-not-allowed'
-                                    : 'text-zinc-300 hover:bg-white/5'
-                              }`}
-                            >
-                              {opt.label}
-                            </button>
-                          );
-                        })}
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="block text-xs font-semibold text-zinc-300">
+                          Schedule Timing
+                        </span>
+                        <div className="inline-flex p-0.5 rounded-lg bg-[#0b0c12] border border-white/10">
+                          <button
+                            type="button"
+                            onClick={() => setScheduleType('interval')}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                              scheduleType === 'interval'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            Interval
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setScheduleType('daily_time')}
+                            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors ${
+                              scheduleType === 'daily_time'
+                                ? 'bg-indigo-600 text-white'
+                                : 'text-zinc-400 hover:text-zinc-200'
+                            }`}
+                          >
+                            Daily Time
+                          </button>
+                        </div>
                       </div>
+
+                      {scheduleType === 'interval' ? (
+                        <div className="space-y-2">
+                          <div className="grid grid-cols-6 gap-1 p-1 bg-[#0b0c12] border border-white/10 rounded-xl">
+                            {INTERVAL_OPTIONS.map((opt) => {
+                              const locked = opt.minutes < minAllowedInterval;
+                              return (
+                                <button
+                                  key={opt.minutes}
+                                  type="button"
+                                  disabled={locked}
+                                  onClick={() => setIntervalMinutes(opt.minutes)}
+                                  className={`py-2 min-h-[38px] rounded-lg text-xs font-semibold tabular-nums transition-colors ${
+                                    intervalMinutes === opt.minutes
+                                      ? 'bg-indigo-600 text-white'
+                                      : locked
+                                        ? 'text-slate-600 cursor-not-allowed'
+                                        : 'text-zinc-300 hover:bg-white/5'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <div className="flex items-center gap-2 text-[11px] text-zinc-400">
+                            <span>Custom minutes:</span>
+                            <input
+                              type="number"
+                              min={minAllowedInterval}
+                              max={1440}
+                              value={intervalMinutes}
+                              onChange={(e) =>
+                                setIntervalMinutes(
+                                  Math.max(minAllowedInterval, Math.min(1440, Number(e.target.value) || minAllowedInterval))
+                                )
+                              }
+                              className="w-20 h-8 px-2 bg-[#0b0c12] border border-white/10 rounded-lg text-white font-mono text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            />
+                            <span className="text-zinc-500">min (e.g., 5, 7, 15, 60)</span>
+                          </div>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-3 p-2.5 bg-[#0b0c12] border border-white/10 rounded-xl">
+                          <input
+                            type="time"
+                            value={dailyTime}
+                            onChange={(e) => setDailyTime(e.target.value)}
+                            className="h-9 px-2.5 bg-[#0f111a] text-white font-mono text-xs border border-white/10 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                          />
+                          <span className="text-[11px] text-zinc-400 leading-snug">
+                            Runs once daily at <strong className="text-zinc-200">{formatTime12h(dailyTime)}</strong> ({getShortTimezoneTag(scheduleTimezone)}) via the shared scheduler.
+                          </span>
+                        </div>
+                      )}
                     </div>
                   </div>
 

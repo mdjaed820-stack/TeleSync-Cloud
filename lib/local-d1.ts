@@ -12,6 +12,8 @@ interface StoreTables {
   post_logs: Row[];
   payment_orders: Row[];
   settings: Row[];
+  schedules: Row[];
+  system_logs: Row[];
 }
 
 function createInitialStore(): StoreTables {
@@ -91,10 +93,15 @@ function createInitialStore(): StoreTables {
       { key: 'bridge_last_cron_result', value: '', updated_at: now },
       { key: 'mtproto_bridge_timeout_ms', value: '3000', updated_at: now },
       { key: 'payment_gateway_url', value: '', updated_at: now },
+      { key: 'takapulse_enabled', value: '0', updated_at: now },
+      { key: 'takapulse_base_url', value: '', updated_at: now },
+      { key: 'takapulse_brand_key', value: '', updated_at: now },
       { key: 'default_flood_wait_pause', value: '1', updated_at: now },
       { key: 'max_cron_batch_size', value: '25', updated_at: now },
       { key: 'maintenance_mode', value: '0', updated_at: now },
     ],
+    schedules: [],
+    system_logs: [],
   };
 }
 
@@ -103,8 +110,16 @@ const globalForD1 = globalThis as unknown as { __telesyncLocalD1Store?: StoreTab
 function getStore(): StoreTables {
   if (!globalForD1.__telesyncLocalD1Store) {
     globalForD1.__telesyncLocalD1Store = createInitialStore();
-  } else if (!Array.isArray(globalForD1.__telesyncLocalD1Store.post_templates)) {
-    globalForD1.__telesyncLocalD1Store.post_templates = [];
+  } else {
+    if (!Array.isArray(globalForD1.__telesyncLocalD1Store.post_templates)) {
+      globalForD1.__telesyncLocalD1Store.post_templates = [];
+    }
+    if (!Array.isArray(globalForD1.__telesyncLocalD1Store.schedules)) {
+      globalForD1.__telesyncLocalD1Store.schedules = [];
+    }
+    if (!Array.isArray(globalForD1.__telesyncLocalD1Store.system_logs)) {
+      globalForD1.__telesyncLocalD1Store.system_logs = [];
+    }
   }
   return globalForD1.__telesyncLocalD1Store;
 }
@@ -921,6 +936,147 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
     return [];
   }
 
+  // system_logs
+  if (sql.startsWith('INSERT INTO system_logs (')) {
+    const [level, category, message, meta_json, user_id, created_at] = params;
+    const nextId =
+      store.system_logs.reduce((max, row) => Math.max(max, Number(row.id) || 0), 0) + 1;
+    store.system_logs.push({
+      id: nextId,
+      level,
+      category,
+      message,
+      meta_json: meta_json ?? null,
+      user_id: user_id ?? null,
+      created_at: created_at || new Date().toISOString(),
+    });
+    if (store.system_logs.length > 500) {
+      store.system_logs = store.system_logs.slice(-500);
+    }
+    return [];
+  }
+  if (sql.startsWith('SELECT * FROM system_logs')) {
+    let rows = [...store.system_logs];
+    let pIdx = 0;
+    if (sql.includes('level = ?')) {
+      const level = params[pIdx++];
+      rows = rows.filter((r) => r.level === level);
+    }
+    if (sql.includes('category = ?')) {
+      const category = params[pIdx++];
+      rows = rows.filter((r) => r.category === category);
+    }
+    rows.sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || '')));
+    const limit = Number(params[pIdx] ?? 100);
+    return rows.slice(0, Number.isFinite(limit) && limit > 0 ? limit : 100);
+  }
+  if (sql === 'DELETE FROM system_logs') {
+    store.system_logs = [];
+    return [];
+  }
+  if (sql === 'DELETE FROM system_logs WHERE created_at < ?') {
+    const cutoff = String(params[0] || '');
+    store.system_logs = store.system_logs.filter((r) => String(r.created_at || '') >= cutoff);
+    return [];
+  }
+
+  // --- SCHEDULES (SHARED 1-MIN CRON) ---
+  if (sql.includes("FROM schedules WHERE status = 'active' AND next_run_at <= datetime('now')")) {
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const d = new Date();
+    const nowSqlite = `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+    const limit = Number(params[0] ?? 25);
+    return sortByAsc(
+      store.schedules.filter(
+        (s) => s.status === 'active' && String(s.next_run_at || '') <= nowSqlite
+      ),
+      'next_run_at'
+    ).slice(0, Number.isFinite(limit) && limit > 0 ? limit : 25);
+  }
+  if (sql === 'SELECT * FROM schedules WHERE task_id = ?') {
+    const s = store.schedules.find((x) => x.task_id === params[0]);
+    return s ? [s] : [];
+  }
+  if (sql === 'SELECT * FROM schedules WHERE user_id = ?') {
+    return store.schedules.filter((x) => x.user_id === params[0]);
+  }
+  if (sql === 'SELECT * FROM schedules') {
+    return [...store.schedules];
+  }
+  if (sql.startsWith('INSERT INTO schedules (')) {
+    const [
+      id,
+      task_id,
+      user_id,
+      schedule_type,
+      interval_minutes,
+      daily_time,
+      timezone,
+      cron_slot,
+      status,
+      next_run_at,
+      updated_at,
+    ] = params;
+    const existing = store.schedules.find((x) => x.task_id === task_id);
+    if (existing) {
+      existing.schedule_type = schedule_type;
+      existing.interval_minutes = Number(interval_minutes);
+      existing.daily_time = daily_time ?? null;
+      existing.timezone = timezone || 'UTC';
+      existing.cron_slot = cron_slot;
+      existing.status = status;
+      existing.next_run_at = next_run_at;
+      existing.updated_at = updated_at;
+    } else {
+      store.schedules.push({
+        id,
+        task_id,
+        user_id,
+        schedule_type,
+        interval_minutes: Number(interval_minutes),
+        daily_time: daily_time ?? null,
+        timezone: timezone || 'UTC',
+        cron_slot,
+        status,
+        next_run_at,
+        last_run_at: null,
+        updated_at,
+      });
+    }
+    return [];
+  }
+  if (sql === 'UPDATE schedules SET status = ?, next_run_at = ?, last_run_at = ?, updated_at = ? WHERE task_id = ?') {
+    const [status, next_run_at, last_run_at, updated_at, task_id] = params;
+    const s = store.schedules.find((x) => x.task_id === task_id);
+    if (s) {
+      s.status = status;
+      s.next_run_at = next_run_at;
+      s.last_run_at = last_run_at;
+      s.updated_at = updated_at;
+    }
+    return [];
+  }
+  if (sql === 'UPDATE schedules SET status = ?, next_run_at = ?, updated_at = ? WHERE task_id = ?') {
+    const [status, next_run_at, updated_at, task_id] = params;
+    const s = store.schedules.find((x) => x.task_id === task_id);
+    if (s) {
+      s.status = status;
+      s.next_run_at = next_run_at;
+      s.updated_at = updated_at;
+    }
+    return [];
+  }
+  if (sql === 'DELETE FROM schedules WHERE task_id = ? AND user_id = ?') {
+    const [task_id, user_id] = params;
+    store.schedules = store.schedules.filter((s) => !(s.task_id === task_id && s.user_id === user_id));
+    return [];
+  }
+  if (sql === 'DELETE FROM schedules WHERE task_id = ?') {
+    const [task_id] = params;
+    store.schedules = store.schedules.filter((s) => s.task_id !== task_id);
+    return [];
+  }
+
   return [];
 }
 
@@ -965,6 +1121,15 @@ export function getLocalD1Database(): D1DatabaseLike {
   return {
     prepare(query: string): D1PreparedStatementLike {
       return new LocalD1Statement(query);
+    },
+    async batch<T = Record<string, unknown>>(
+      statements: D1PreparedStatementLike[]
+    ): Promise<Array<{ results: T[]; success: boolean }>> {
+      const out: Array<{ results: T[]; success: boolean }> = [];
+      for (const stmt of statements) {
+        out.push(await stmt.all<T>());
+      }
+      return out;
     },
   };
 }

@@ -6,8 +6,10 @@ import {
   Activity,
   ArrowUpCircle,
   Check,
-  Code2,
   Copy,
+  CreditCard,
+  Eye,
+  EyeOff,
   Globe,
   Image as ImageIcon,
   KeyRound,
@@ -22,23 +24,19 @@ import {
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
 import { apiRequest } from '@/lib/api-client';
-import {
-  generatePythonMainPy,
-  generateRenderYaml,
-  generateRequirementsTxt,
-} from '@/lib/python-bridge-templates';
+import AdminSystemLogsTab from './AdminSystemLogsTab';
 import { formatIntervalLabel } from '@/lib/spintax';
 import type {
   AdminUpdateStatus,
-  KeepAlivePingResult,
+  BridgeHealthPublic,
   PaymentOrder,
   Plan,
   PlatformSettings,
+  TakaPulsePaymentSettings,
   UserProfile,
 } from '@/lib/types';
 import {
@@ -82,20 +80,13 @@ interface AdminOverviewData {
   users: Array<UserProfile & { plan_name: string }>;
 }
 
-type AdminTab = 'health' | 'users' | 'plans' | 'orders' | 'settings' | 'bridge_code';
-type SettingsSubTab = 'branding' | 'google_login' | 'webhooks_api' | 'server_connection';
-type BridgeFileKey = 'main_py' | 'requirements_txt' | 'render_yaml';
-
-function generateRandomSecret(length = 40): string {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  const buf = new Uint8Array(length);
-  crypto.getRandomValues(buf);
-  let out = '';
-  for (let i = 0; i < length; i += 1) {
-    out += alphabet[buf[i] % alphabet.length];
-  }
-  return out;
-}
+type AdminTab = 'health' | 'users' | 'plans' | 'orders' | 'logs' | 'settings';
+type SettingsSubTab =
+  | 'branding'
+  | 'google_login'
+  | 'takapulse'
+  | 'webhooks_api'
+  | 'server_connection';
 
 function formatVersionTag(version: string): string {
   const clean = version.trim().replace(/^v/i, '');
@@ -105,7 +96,6 @@ function formatVersionTag(version: string): string {
 export default function AdminSection({ token, user, onRefreshParent }: AdminSectionProps) {
   const [tab, setTab] = useState<AdminTab>('health');
   const [settingsSubTab, setSettingsSubTab] = useState<SettingsSubTab>('branding');
-  const [bridgeFile, setBridgeFile] = useState<BridgeFileKey>('main_py');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
   const [updateStatus, setUpdateStatus] = useState<AdminUpdateStatus | null>(null);
   const [triggeringUpdate, setTriggeringUpdate] = useState(false);
@@ -126,22 +116,26 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
     google_client_id: '',
     google_client_secret_configured: false,
     google_client_secret_preview: '',
-    app_base_url: '',
-    mtproto_bridge_url: '',
-    bridge_secret_configured: false,
-    bridge_secret_preview: '',
-    bridge_last_status: 'unconfigured',
+    bridge_last_status: 'offline',
     bridge_last_latency_ms: '',
     bridge_last_ping_at: '',
-    bridge_last_cron_result: '',
     mtproto_bridge_timeout_ms: '3000',
     payment_gateway_url: '',
     default_flood_wait_pause: '1',
     max_cron_batch_size: '25',
     maintenance_mode: '0',
   });
-  const [bridgeSecretInput, setBridgeSecretInput] = useState('');
   const [googleSecretInput, setGoogleSecretInput] = useState('');
+  const [takapulseSettings, setTakapulseSettings] = useState<TakaPulsePaymentSettings>({
+    takapulse_enabled: '0',
+    takapulse_base_url: '',
+    has_brand_key: false,
+    brand_key_preview: '',
+    detected_origin: '',
+  });
+  const [brandKeyInput, setBrandKeyInput] = useState('');
+  const [showBrandKey, setShowBrandKey] = useState(false);
+  const [savingPaymentSettings, setSavingPaymentSettings] = useState(false);
   const [uploadingAsset, setUploadingAsset] = useState<'logo' | 'favicon' | null>(null);
   const [removingAsset, setRemovingAsset] = useState<'logo' | 'favicon' | null>(null);
   const [gatewayKeyConfigured, setGatewayKeyConfigured] = useState(false);
@@ -160,22 +154,24 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
     }
     setLoading(true);
     try {
-      const [overviewRes, settingsRes, updateRes] = await Promise.all([
+      const [overviewRes, settingsRes, paymentSettingsRes, updateRes] = await Promise.all([
         apiRequest<AdminOverviewData>('/api/admin/overview', token),
         apiRequest<{ settings: PlatformSettings; gatewayApiKeyConfigured: boolean }>(
           '/api/admin/settings',
           token
         ),
+        apiRequest<TakaPulsePaymentSettings>('/api/admin/payment-settings', token).catch(() => null),
         apiRequest<AdminUpdateStatus>('/api/admin/check-update', token).catch(() => null),
       ]);
       setData(overviewRes);
       setSettings((prev) => ({
         ...prev,
         ...settingsRes.settings,
-        app_base_url:
-          settingsRes.settings.app_base_url || settingsRes.settings.mtproto_bridge_url || '',
       }));
       setGatewayKeyConfigured(settingsRes.gatewayApiKeyConfigured);
+      if (paymentSettingsRes) {
+        setTakapulseSettings(paymentSettingsRes);
+      }
       if (updateRes) {
         setUpdateStatus(updateRes);
       }
@@ -210,7 +206,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
         <h2 className="text-base font-bold text-white">Administrator Access Required</h2>
         <p className="text-xs text-zinc-400 max-w-md mx-auto">
           This workspace is restricted to platform administrators. Sign in with an admin account to
-          manage global queues, user plans, server connections, and bridge code.
+          manage global queues, user plans, server connections, and payment gateways.
         </p>
       </ObsidianCard>
     );
@@ -325,9 +321,8 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
     setSavingSettings(true);
     setFeedback(null);
     try {
-      const normalized = settings.app_base_url.trim().replace(/\/+$/, '');
       const normalizedSiteUrl = settings.site_url.trim().replace(/\/+$/, '');
-      await apiRequest<{ ok: boolean; normalizedAppBaseUrl?: string; detectedOrigin?: string }>(
+      await apiRequest<{ ok: boolean; detectedOrigin?: string }>(
         '/api/admin/settings',
         token,
         {
@@ -339,9 +334,6 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
             google_login_enabled: settings.google_login_enabled === '1' ? '1' : '0',
             google_client_id: settings.google_client_id.trim(),
             google_client_secret: googleSecretInput.trim() || undefined,
-            app_base_url: normalized,
-            mtproto_bridge_url: normalized,
-            bridge_secret: bridgeSecretInput.trim() || undefined,
             mtproto_bridge_timeout_ms: settings.mtproto_bridge_timeout_ms,
             payment_gateway_url: settings.payment_gateway_url.trim().replace(/\/+$/, ''),
             default_flood_wait_pause: settings.default_flood_wait_pause,
@@ -350,7 +342,6 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
           }),
         }
       );
-      setBridgeSecretInput('');
       setGoogleSecretInput('');
       setFeedback({
         type: 'ok',
@@ -436,20 +427,23 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
     setProbingBridge(true);
     setFeedback(null);
     try {
-      const res = await apiRequest<KeepAlivePingResult>('/api/admin/bridge/probe', token, {
+      const res = await apiRequest<BridgeHealthPublic>('/api/admin/bridge-health', token, {
         method: 'POST',
       });
       setSettings((prev) => ({
         ...prev,
         bridge_last_status: res.status,
         bridge_last_latency_ms: String(res.latencyMs),
-        bridge_last_ping_at: res.lastPingAt,
+        bridge_last_ping_at: res.lastCheckedAt,
       }));
-      setFeedback({ type: res.ok ? 'ok' : 'err', text: res.message });
+      setFeedback({
+        type: res.ok ? 'ok' : 'err',
+        text: res.ok ? `Bridge Connected (${res.latencyMs}ms)` : 'Bridge Offline',
+      });
     } catch (err) {
       setFeedback({
         type: 'err',
-        text: err instanceof Error ? err.message : 'Keep-alive ping failed.',
+        text: err instanceof Error ? err.message : 'Connection test failed.',
       });
     } finally {
       setProbingBridge(false);
@@ -475,56 +469,83 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
     }
   }
 
+  async function handleSaveTakaPulseSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingPaymentSettings(true);
+    setFeedback(null);
+    try {
+      const normalizedBaseUrl = takapulseSettings.takapulse_base_url.trim().replace(/\/+$/, '');
+      const res = await apiRequest<{
+        ok: boolean;
+        takapulse_enabled: string;
+        takapulse_base_url: string;
+        has_brand_key: boolean;
+        brand_key_preview?: string;
+      }>('/api/admin/payment-settings', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          takapulse_enabled: takapulseSettings.takapulse_enabled === '1' ? '1' : '0',
+          takapulse_base_url: normalizedBaseUrl,
+          takapulse_brand_key: brandKeyInput.trim() || undefined,
+        }),
+      });
+      setTakapulseSettings((prev) => ({
+        ...prev,
+        takapulse_enabled: res.takapulse_enabled,
+        takapulse_base_url: res.takapulse_base_url,
+        has_brand_key: res.has_brand_key,
+        brand_key_preview: res.brand_key_preview || prev.brand_key_preview,
+      }));
+      setSettings((prev) => ({
+        ...prev,
+        payment_gateway_url: res.takapulse_base_url,
+      }));
+      setBrandKeyInput('');
+      setShowBrandKey(false);
+      setFeedback({
+        type: 'ok',
+        text: 'TakaPulse payment gateway settings saved securely.',
+      });
+      await onRefreshParent();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to save TakaPulse payment settings.',
+      });
+    } finally {
+      setSavingPaymentSettings(false);
+    }
+  }
+
   const tabs: Array<{ id: AdminTab; label: string }> = [
     { id: 'health', label: 'Global Health' },
     { id: 'users', label: 'Users' },
     { id: 'plans', label: 'Plans' },
     { id: 'orders', label: 'TakaPulse Orders' },
+    { id: 'logs', label: 'Logs' },
     { id: 'settings', label: 'Settings' },
-    { id: 'bridge_code', label: 'Bridge Code' },
   ];
 
   const effectiveOrigin = (
     settings.site_url.trim().replace(/\/+$/, '') ||
     runtimeOrigin ||
     settings.detected_origin ||
+    takapulseSettings.detected_origin ||
     ''
   ).replace(/\/+$/, '');
   const googleRedirectUri = `${effectiveOrigin}/api/auth/google/callback`;
-  const takapulseWebhookUrl = `${effectiveOrigin}/api/billing/webhook/takapulse`;
+  const takapulseWebhookUrl = `${effectiveOrigin}/api/webhooks/takapulse`;
   const healthEndpointUrl = `${effectiveOrigin}/api/health`;
   const curlHealthSnippet = `curl -s "${healthEndpointUrl}"`;
   const curlMeSnippet = `curl -s "${effectiveOrigin}/api/auth/me" \\\n  -H "Authorization: Bearer YOUR_SESSION_TOKEN"`;
   const curlCronSnippet = `curl -X POST "${effectiveOrigin}/api/admin/cron/dispatch" \\\n  -H "Authorization: Bearer YOUR_ADMIN_TOKEN"`;
 
-  const bridgeFiles: Record<
-    BridgeFileKey,
-    { filename: string; subtitle: string; code: string }
-  > = {
-    main_py: {
-      filename: 'main.py',
-      subtitle: 'FastAPI + Telethon worker (/health, /keep-alive, /auth/send-code, /auth/verify-code, /dispatch)',
-      code: generatePythonMainPy(),
-    },
-    requirements_txt: {
-      filename: 'requirements.txt',
-      subtitle: 'Pinned Python dependencies for Render / VPS deployment',
-      code: generateRequirementsTxt(),
-    },
-    render_yaml: {
-      filename: 'render.yaml',
-      subtitle: '1-click Render Web Service blueprint with health check & env var placeholders',
-      code: generateRenderYaml(settings.app_base_url || undefined),
-    },
-  };
-
-  const activeBridgeFile = bridgeFiles[bridgeFile];
-
-  const connStatus = settings.bridge_last_status || 'unconfigured';
-  const connVariant: 'active' | 'danger' | 'paused' =
-    connStatus === 'online' ? 'active' : connStatus === 'offline' ? 'danger' : 'paused';
-  const connLabel =
-    connStatus === 'online' ? 'Online' : connStatus === 'offline' ? 'Offline' : 'Not Configured';
+  const connStatus =
+    settings.bridge_last_status === 'connected' || settings.bridge_last_status === 'online'
+      ? 'connected'
+      : 'offline';
+  const connVariant: 'active' | 'danger' = connStatus === 'connected' ? 'active' : 'danger';
+  const connLabel = connStatus === 'connected' ? 'Connected' : 'Offline';
 
   return (
     <div className="space-y-6">
@@ -1074,6 +1095,8 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
             </ScrollReveal>
           )}
 
+          {tab === 'logs' && <AdminSystemLogsTab token={token} />}
+
           {tab === 'settings' && (
             <div className="space-y-6">
               {/* Settings Sub-Navigation */}
@@ -1082,8 +1105,9 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                   [
                     { id: 'branding', label: 'Site Branding', icon: Palette },
                     { id: 'google_login', label: 'Google Login', icon: ShieldCheck },
+                    { id: 'takapulse', label: 'TakaPulse', icon: CreditCard },
                     { id: 'webhooks_api', label: 'Domain, Webhooks & API', icon: Globe },
-                    { id: 'server_connection', label: 'Server Connection', icon: Server },
+                    { id: 'server_connection', label: 'Bridge Status', icon: Server },
                   ] as const
                 ).map((item) => {
                   const Icon = item.icon;
@@ -1507,6 +1531,226 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                 </div>
               )}
 
+              {/* 2B. TAKAPULSE PAYMENT GATEWAY SETTINGS */}
+              {settingsSubTab === 'takapulse' && (
+                <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+                  <ScrollReveal className="xl:col-span-8">
+                    <ObsidianCard accent="indigo" className="p-5 sm:p-6">
+                      <form onSubmit={handleSaveTakaPulseSettings} className="space-y-5">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-center gap-2.5">
+                            <span className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0">
+                              <CreditCard className="w-4 h-4" />
+                            </span>
+                            <div>
+                              <h3 className="text-base font-semibold text-white">
+                                TakaPulse Payment Gateway
+                              </h3>
+                              <p className="text-xs text-zinc-400">
+                                Configure live automated plan billing and signed webhook verification.
+                              </p>
+                            </div>
+                          </div>
+
+                          <StatusPulseDot
+                            variant={
+                              takapulseSettings.takapulse_enabled === '1' &&
+                              Boolean(takapulseSettings.takapulse_base_url) &&
+                              takapulseSettings.has_brand_key
+                                ? 'active'
+                                : 'paused'
+                            }
+                            label={
+                              takapulseSettings.takapulse_enabled === '1' &&
+                              Boolean(takapulseSettings.takapulse_base_url) &&
+                              takapulseSettings.has_brand_key
+                                ? 'Active'
+                                : 'Inactive'
+                            }
+                          />
+                        </div>
+
+                        {/* Enable TakaPulse Toggle Switch */}
+                        <div className="p-4 rounded-xl bg-[#0b0c12] border border-white/10 flex items-center justify-between gap-4">
+                          <div>
+                            <p className="text-xs font-semibold text-white">Enable TakaPulse</p>
+                            <p className="text-[11px] text-zinc-400 mt-0.5">
+                              Route subscription upgrades through your TakaPulse merchant portal.
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            role="switch"
+                            aria-checked={takapulseSettings.takapulse_enabled === '1'}
+                            aria-label="Enable TakaPulse"
+                            onClick={() =>
+                              setTakapulseSettings((s) => ({
+                                ...s,
+                                takapulse_enabled: s.takapulse_enabled === '1' ? '0' : '1',
+                              }))
+                            }
+                            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                              takapulseSettings.takapulse_enabled === '1'
+                                ? 'bg-indigo-600 border-indigo-400/50'
+                                : 'bg-white/10 border-white/15'
+                            }`}
+                          >
+                            <span
+                              className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                                takapulseSettings.takapulse_enabled === '1'
+                                  ? 'translate-x-5.5'
+                                  : 'translate-x-1'
+                              }`}
+                            />
+                          </button>
+                        </div>
+
+                        {/* App Base URL */}
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="takapulse-base-url"
+                            className="block text-xs font-semibold text-zinc-300"
+                          >
+                            App Base URL
+                          </label>
+                          <input
+                            id="takapulse-base-url"
+                            type="url"
+                            value={takapulseSettings.takapulse_base_url}
+                            onChange={(e) =>
+                              setTakapulseSettings((s) => ({
+                                ...s,
+                                takapulse_base_url: e.target.value,
+                              }))
+                            }
+                            placeholder="https://pay.yourdomain.com"
+                            className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                          />
+                          <p className="text-[11px] text-zinc-500">
+                            Trailing slashes are automatically removed before saving.
+                          </p>
+                        </div>
+
+                        {/* Brand Key (Masked + Show/Hide Toggle) */}
+                        <div className="space-y-1.5">
+                          <label
+                            htmlFor="takapulse-brand-key"
+                            className="block text-xs font-semibold text-zinc-300"
+                          >
+                            Brand Key
+                          </label>
+                          <div className="relative">
+                            <input
+                              id="takapulse-brand-key"
+                              type={showBrandKey ? 'text' : 'password'}
+                              value={brandKeyInput}
+                              onChange={(e) => setBrandKeyInput(e.target.value)}
+                              autoComplete="new-password"
+                              placeholder={
+                                takapulseSettings.has_brand_key
+                                  ? `Saved (${takapulseSettings.brand_key_preview || '••••••••'}) — leave blank to keep`
+                                  : 'Enter your TakaPulse Brand Key'
+                              }
+                              className="w-full h-11 pl-3.5 pr-11 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => setShowBrandKey((v) => !v)}
+                              aria-label={showBrandKey ? 'Hide Brand Key' : 'Show Brand Key'}
+                              className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors"
+                            >
+                              {showBrandKey ? (
+                                <EyeOff className="w-4 h-4" />
+                              ) : (
+                                <Eye className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                          <p className="text-[11px] text-zinc-500">
+                            Stored securely on the server and never sent back to browser clients.
+                          </p>
+                        </div>
+
+                        {/* Auto-detected Copyable Webhook URL */}
+                        <div className="space-y-1.5">
+                          <span className="block text-xs font-semibold text-zinc-300">
+                            Webhook URL (Auto-Detected)
+                          </span>
+                          <div className="flex flex-col sm:flex-row gap-2">
+                            <input
+                              type="text"
+                              readOnly
+                              value={takapulseWebhookUrl}
+                              aria-label="TakaPulse Webhook URL"
+                              className="flex-1 h-11 px-3.5 text-xs sm:text-sm font-mono bg-[#09090b] border border-white/10 rounded-xl text-indigo-300 focus:outline-none"
+                            />
+                            <button
+                              type="button"
+                              onClick={() =>
+                                handleCopyText('takapulse_webhook_url', takapulseWebhookUrl)
+                              }
+                              className="h-11 px-4 rounded-xl border border-indigo-400/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-xs font-semibold text-indigo-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98]"
+                            >
+                              {copiedKey === 'takapulse_webhook_url' ? (
+                                <>
+                                  <Check className="w-4 h-4" /> Copied URL
+                                </>
+                              ) : (
+                                <>
+                                  <Copy className="w-4 h-4" /> Copy Webhook
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        </div>
+
+                        <button
+                          type="submit"
+                          disabled={savingPaymentSettings}
+                          className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98]"
+                        >
+                          {savingPaymentSettings ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Save className="w-4 h-4" />
+                          )}
+                          {savingPaymentSettings ? 'Saving Settings...' : 'Save Settings'}
+                        </button>
+                      </form>
+                    </ObsidianCard>
+                  </ScrollReveal>
+
+                  <ScrollReveal delayMs={60} className="xl:col-span-4 space-y-4">
+                    <ObsidianCard accent="cyan" className="p-5 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h4 className="text-sm font-semibold text-white">Setup Checklist</h4>
+                        <span className="text-[10px] font-semibold uppercase tracking-wide rounded-full border border-indigo-400/30 bg-indigo-500/10 px-2 py-0.5 text-indigo-300">
+                          Dynamic
+                        </span>
+                      </div>
+                      <ol className="space-y-2 text-xs text-zinc-400 list-decimal list-inside leading-relaxed">
+                        <li>
+                          Enter your TakaPulse <span className="text-white font-semibold">App Base URL</span>{' '}
+                          (no trailing slash).
+                        </li>
+                        <li>
+                          Paste your <span className="text-white font-semibold">Brand Key</span> from
+                          your merchant dashboard.
+                        </li>
+                        <li>
+                          Copy the <span className="text-indigo-300 font-semibold">Webhook URL</span> into
+                          TakaPulse to activate upgrades automatically after payment.
+                        </li>
+                        <li>
+                          Switch <span className="text-emerald-300 font-semibold">Enable TakaPulse</span> on
+                          and click <span className="text-white font-semibold">Save Settings</span>.
+                        </li>
+                      </ol>
+                    </ObsidianCard>
+                  </ScrollReveal>
+                </div>
+              )}
+
               {/* 3. DOMAIN, WEBHOOKS & COPYABLE API DOCS */}
               {settingsSubTab === 'webhooks_api' && (
                 <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -1688,14 +1932,72 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
               {/* 4. SERVER CONNECTION & GATEWAY */}
               {settingsSubTab === 'server_connection' && (
                 <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-                  <ScrollReveal className="xl:col-span-8">
+                  <ScrollReveal className="xl:col-span-5">
+                    <ObsidianCard
+                      accent={connStatus === 'connected' ? 'emerald' : 'rose'}
+                      className="p-5 sm:p-6 space-y-5"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-center gap-2.5">
+                          <span className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center">
+                            <Server className="w-4 h-4" />
+                          </span>
+                          <div>
+                            <h3 className="text-base font-semibold text-white">Bridge Status</h3>
+                            <p className="text-xs text-zinc-400">
+                              Managed connection health check.
+                            </p>
+                          </div>
+                        </div>
+                        <StatusPulseDot variant={connVariant} label={connLabel} />
+                      </div>
+
+                      <dl className="space-y-3 text-xs">
+                        <div className="flex items-center justify-between py-2.5 border-b border-white/10">
+                          <dt className="text-zinc-400">Status</dt>
+                          <dd
+                            className={`font-semibold ${
+                              connStatus === 'connected' ? 'text-emerald-300' : 'text-rose-300'
+                            }`}
+                          >
+                            {connLabel}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between py-2.5 border-b border-white/10">
+                          <dt className="text-zinc-400">Latency</dt>
+                          <dd className="font-mono tabular-nums text-white">
+                            {settings.bridge_last_latency_ms
+                              ? `${settings.bridge_last_latency_ms} ms`
+                              : '—'}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between py-2.5">
+                          <dt className="text-zinc-400">Last Checked</dt>
+                          <dd className="font-mono text-zinc-200">
+                            {settings.bridge_last_ping_at
+                              ? formatRelativeTime(settings.bridge_last_ping_at)
+                              : 'Never'}
+                          </dd>
+                        </div>
+                      </dl>
+
+                      <button
+                        type="button"
+                        disabled={probingBridge}
+                        onClick={handleProbeBridge}
+                        className="w-full h-11 px-4 rounded-xl border border-indigo-400/30 bg-indigo-500/15 hover:bg-indigo-500/25 disabled:opacity-60 text-xs font-semibold text-indigo-100 inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
+                      >
+                        <RefreshCw className={`w-4 h-4 ${probingBridge ? 'animate-spin' : ''}`} />
+                        {probingBridge ? 'Testing Connection...' : 'Test Connection'}
+                      </button>
+                    </ObsidianCard>
+                  </ScrollReveal>
+
+                  <ScrollReveal delayMs={40} className="xl:col-span-7">
                     <ObsidianCard accent="cyan" className="p-5 sm:p-6">
                       <form
                         onSubmit={(e) =>
-                          handleSaveSettings(
-                            e,
-                            'Server connection and gateway settings saved securely.'
-                          )
+                          handleSaveSettings(e, 'Gateway and scheduler settings saved securely.')
                         }
                         className="space-y-5"
                       >
@@ -1705,139 +2007,32 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                           </span>
                           <div>
                             <h3 className="text-base font-semibold text-white">
-                              Server Connection &amp; Gateway Settings
+                              Scheduler &amp; Runtime Settings
                             </h3>
                             <p className="text-xs text-zinc-400">
-                              Configure the external Python MTProto bridge (Render / VPS) and
-                              TakaPulse billing endpoint.
+                              Configure shared 1-minute scheduler limits and bridge timeouts.
                             </p>
                           </div>
                         </div>
 
-                        <div className="space-y-1.5">
-                          <label
-                            htmlFor="setting-app-base-url"
-                            className="block text-xs font-semibold text-zinc-300"
-                          >
-                            Python Server Base URL (
-                            <code className="font-mono text-indigo-300">app_base_url</code>)
-                          </label>
-                          <div className="flex flex-col sm:flex-row gap-2">
-                            <input
-                              id="setting-app-base-url"
-                              type="url"
-                              value={settings.app_base_url}
-                              onChange={(e) =>
-                                setSettings((s) => ({
-                                  ...s,
-                                  app_base_url: e.target.value,
-                                  mtproto_bridge_url: e.target.value,
-                                }))
-                              }
-                              placeholder="https://my-tg-bridge.onrender.com"
-                              className="flex-1 h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                            />
-                            <button
-                              type="button"
-                              disabled={probingBridge}
-                              onClick={handleProbeBridge}
-                              className="h-11 px-4 rounded-xl border border-white/10 bg-[#0b0c12] hover:bg-white/5 disabled:opacity-60 text-xs font-semibold text-indigo-300 inline-flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98]"
-                            >
-                              <Server className="w-4 h-4" />
-                              {probingBridge ? 'Pinging...' : 'Test Ping'}
-                            </button>
+                        <div className="p-3.5 rounded-xl bg-[#0b0c12] border border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white">TakaPulse Billing</p>
+                            <p className="text-[11px] text-zinc-400 mt-0.5 truncate">
+                              {takapulseSettings.takapulse_enabled === '1' &&
+                              takapulseSettings.takapulse_base_url &&
+                              takapulseSettings.has_brand_key
+                                ? `Active • ${takapulseSettings.takapulse_base_url}`
+                                : 'Managed in the dedicated TakaPulse settings tab.'}
+                            </p>
                           </div>
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <label
-                            htmlFor="setting-bridge-secret"
-                            className="block text-xs font-semibold text-zinc-300"
+                          <button
+                            type="button"
+                            onClick={() => setSettingsSubTab('takapulse')}
+                            className="h-9 px-3.5 rounded-lg border border-indigo-400/30 bg-indigo-500/10 hover:bg-indigo-500/20 text-xs font-semibold text-indigo-200 whitespace-nowrap shrink-0 transition-colors"
                           >
-                            Internal Bridge Secret (
-                            <code className="font-mono text-indigo-300">X-Bridge-Secret</code>)
-                          </label>
-                          <div className="flex flex-col sm:flex-row gap-2">
-                            <input
-                              id="setting-bridge-secret"
-                              type="password"
-                              value={bridgeSecretInput}
-                              onChange={(e) => setBridgeSecretInput(e.target.value)}
-                              placeholder={
-                                settings.bridge_secret_configured
-                                  ? `Configured (${settings.bridge_secret_preview || 'masked'}) — leave blank to keep`
-                                  : 'Enter or generate a 16+ char shared secret'
-                              }
-                              className="flex-1 h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => {
-                                const nextSecret = generateRandomSecret(40);
-                                setBridgeSecretInput(nextSecret);
-                                void handleCopyText('generated_secret', nextSecret);
-                                setFeedback({
-                                  type: 'ok',
-                                  text: 'Generated a strong bridge secret and copied it to your clipboard. Save settings to activate it.',
-                                });
-                              }}
-                              className="h-11 px-4 rounded-xl border border-indigo-400/30 bg-indigo-500/15 hover:bg-indigo-500/25 text-xs font-semibold text-indigo-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap active:scale-[0.98]"
-                            >
-                              <Sparkles className="w-4 h-4" />
-                              Generate Secret
-                            </button>
-                          </div>
-                          {bridgeSecretInput && (
-                            <div className="flex items-center justify-between gap-2 pt-1 text-[11px] text-amber-300">
-                              <span className="truncate font-mono">
-                                New secret ready (click Save to store encrypted)
-                              </span>
-                              <button
-                                type="button"
-                                onClick={() => handleCopyText('new_secret', bridgeSecretInput)}
-                                className="inline-flex items-center gap-1 font-semibold text-indigo-300 hover:text-indigo-200 shrink-0"
-                              >
-                                {copiedKey === 'new_secret' ? (
-                                  <>
-                                    <Check className="w-3 h-3" /> Copied
-                                  </>
-                                ) : (
-                                  <>
-                                    <Copy className="w-3 h-3" /> Copy
-                                  </>
-                                )}
-                              </button>
-                            </div>
-                          )}
-                        </div>
-
-                        <div className="space-y-1.5">
-                          <label
-                            htmlFor="setting-gateway-url"
-                            className="block text-xs font-semibold text-zinc-300"
-                          >
-                            TakaPulse Payment Gateway Base URL
-                          </label>
-                          <input
-                            id="setting-gateway-url"
-                            type="url"
-                            value={settings.payment_gateway_url}
-                            onChange={(e) =>
-                              setSettings((s) => ({ ...s, payment_gateway_url: e.target.value }))
-                            }
-                            placeholder="https://pay.takapulse.com"
-                            className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                          />
-                          <p className="text-[11px] text-zinc-500">
-                            Calls <code className="font-mono text-zinc-300">POST /api/v1/payment/create</code> with{' '}
-                            <code className="font-mono text-zinc-300">X-API-Key</code> (
-                            {gatewayKeyConfigured ? (
-                              <span className="text-emerald-400">API Key configured</span>
-                            ) : (
-                              <span className="text-amber-400">Set PAYMENT_GATEWAY_API_KEY in env</span>
-                            )}
-                            ).
-                          </p>
+                            Configure TakaPulse
+                          </button>
                         </div>
 
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1846,7 +2041,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               htmlFor="setting-timeout"
                               className="block text-xs font-semibold text-zinc-300"
                             >
-                              Bridge Timeout (ms, max 3000)
+                              Request Timeout (ms, max 3000)
                             </label>
                             <input
                               id="setting-timeout"
@@ -1906,175 +2101,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                           className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98]"
                         >
                           <Save className="w-4 h-4" />
-                          {savingSettings ? 'Saving Settings...' : 'Save Server Connection'}
+                          {savingSettings ? 'Saving Settings...' : 'Save Settings'}
                         </button>
                       </form>
-                    </ObsidianCard>
-                  </ScrollReveal>
-
-                  {/* Live Keep-Alive Status Card */}
-                  <ScrollReveal delayMs={70} className="xl:col-span-4 space-y-4">
-                    <ObsidianCard
-                      accent={
-                        connStatus === 'online'
-                          ? 'emerald'
-                          : connStatus === 'offline'
-                            ? 'rose'
-                            : 'amber'
-                      }
-                      className="p-5 space-y-4"
-                    >
-                      <div className="flex items-center justify-between">
-                        <h4 className="text-sm font-semibold text-white">Bridge Keep-Alive</h4>
-                        <StatusPulseDot variant={connVariant} label={connLabel} />
-                      </div>
-
-                      <dl className="space-y-3 text-xs">
-                        <div className="flex items-center justify-between py-2 border-b border-[#1A1D29]">
-                          <dt className="text-zinc-400">Last Latency</dt>
-                          <dd className="font-mono tabular-nums text-white">
-                            {settings.bridge_last_latency_ms
-                              ? `${settings.bridge_last_latency_ms} ms`
-                              : '—'}
-                          </dd>
-                        </div>
-                        <div className="flex items-center justify-between py-2 border-b border-[#1A1D29]">
-                          <dt className="text-zinc-400">Last Ping</dt>
-                          <dd className="font-mono text-zinc-200">
-                            {settings.bridge_last_ping_at
-                              ? formatRelativeTime(settings.bridge_last_ping_at)
-                              : 'Never'}
-                          </dd>
-                        </div>
-                        <div className="flex items-center justify-between py-2 border-b border-[#1A1D29]">
-                          <dt className="text-zinc-400">Shared Secret</dt>
-                          <dd className="font-mono text-zinc-200">
-                            {settings.bridge_secret_configured
-                              ? settings.bridge_secret_preview || 'Configured'
-                              : 'Missing'}
-                          </dd>
-                        </div>
-                        <div className="space-y-1 pt-1">
-                          <dt className="text-zinc-400">Last 5m Scheduled Keep-Alive</dt>
-                          <dd className="p-2.5 rounded-lg bg-[#0b0c12] border border-white/10 font-mono text-[11px] text-zinc-300 leading-relaxed">
-                            {settings.bridge_last_cron_result ||
-                              'No automated 5-minute keep-alive ping recorded yet.'}
-                          </dd>
-                        </div>
-                      </dl>
-                    </ObsidianCard>
-
-                    <ObsidianCard accent="indigo" className="p-5 space-y-2.5">
-                      <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                        <KeyRound className="w-4 h-4 text-indigo-400" />
-                        Quick Setup Flow
-                      </div>
-                      <ol className="space-y-2 text-xs text-zinc-400 list-decimal list-inside leading-relaxed">
-                        <li>
-                          Open the <span className="text-white font-semibold">Bridge Code</span> tab
-                          and copy all 3 files.
-                        </li>
-                        <li>
-                          Deploy to Render or VPS with{' '}
-                          <code className="font-mono text-indigo-300">TG_API_ID</code>,{' '}
-                          <code className="font-mono text-indigo-300">TG_API_HASH</code>, and{' '}
-                          <code className="font-mono text-indigo-300">BRIDGE_SECRET</code>.
-                        </li>
-                        <li>
-                          Paste your service URL above, click{' '}
-                          <span className="text-white font-semibold">Save</span>, then{' '}
-                          <span className="text-white font-semibold">Test Ping</span>.
-                        </li>
-                      </ol>
                     </ObsidianCard>
                   </ScrollReveal>
                 </div>
               )}
             </div>
-          )}
-
-          {tab === 'bridge_code' && (
-            <ScrollReveal>
-              <ObsidianCard accent="cyan" className="overflow-hidden">
-                <div className="p-5 border-b border-white/10 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                  <div className="flex items-start gap-3">
-                    <span className="h-10 w-10 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0">
-                      <Code2 className="w-5 h-5" />
-                    </span>
-                    <div>
-                      <h3 className="text-base font-semibold text-white">
-                        Admin Python MTProto Bridge Generator
-                      </h3>
-                      <p className="text-xs text-zinc-400">
-                        Deploy this standalone FastAPI + Telethon worker once so end-users can log in
-                        with phone number + OTP directly from the web UI without API keys.
-                      </p>
-                    </div>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => handleCopyText(bridgeFile, activeBridgeFile.code)}
-                    className="h-10 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 shrink-0 active:scale-[0.98]"
-                  >
-                    {copiedKey === bridgeFile ? (
-                      <>
-                        <Check className="w-4 h-4" />
-                        Copied {activeBridgeFile.filename}
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-4 h-4" />
-                        Copy {activeBridgeFile.filename}
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {/* File selector tabs */}
-                <div className="px-5 pt-3 border-b border-white/10 bg-white/[0.03] flex items-center gap-2 overflow-x-auto no-scrollbar">
-                  {(
-                    [
-                      { key: 'main_py', label: 'main.py' },
-                      { key: 'requirements_txt', label: 'requirements.txt' },
-                      { key: 'render_yaml', label: 'render.yaml' },
-                    ] as const
-                  ).map((file) => {
-                    const active = bridgeFile === file.key;
-                    return (
-                      <button
-                        key={file.key}
-                        type="button"
-                        onClick={() => setBridgeFile(file.key)}
-                        className={`relative px-3.5 py-2.5 text-xs font-mono font-semibold whitespace-nowrap transition-colors ${
-                          active ? 'text-indigo-300' : 'text-zinc-400 hover:text-zinc-200'
-                        }`}
-                      >
-                        {file.label}
-                        {active && (
-                          <motion.span
-                            layoutId="bridge-file-underline"
-                            transition={{ type: 'spring', stiffness: 420, damping: 32 }}
-                            className="absolute inset-x-0 bottom-0 h-0.5 bg-gradient-to-r from-indigo-400 to-cyan-400"
-                          />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-
-                <div className="px-5 py-2.5 bg-[#0b0c12] border-b border-[#1A1D29] text-[11px] text-zinc-400 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <span>{activeBridgeFile.subtitle}</span>
-                  <span className="font-mono text-zinc-500">
-                    Env vars: TG_API_ID · TG_API_HASH · BRIDGE_SECRET
-                  </span>
-                </div>
-
-                <pre className="p-5 bg-[#09090b] text-xs font-mono text-zinc-200 overflow-x-auto max-h-[540px] leading-relaxed">
-                  <code>{activeBridgeFile.code}</code>
-                </pre>
-              </ObsidianCard>
-            </ScrollReveal>
           )}
         </>
       )}

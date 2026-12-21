@@ -40,6 +40,7 @@ export default function AccountsSection({
   const [phoneNumber, setPhoneNumber] = useState('');
   const [otpStep, setOtpStep] = useState<'phone' | 'code'>('phone');
   const [phoneCodeHash, setPhoneCodeHash] = useState('');
+  const [tempSession, setTempSession] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [requires2FA, setRequires2FA] = useState(false);
   const [twoFactorPassword, setTwoFactorPassword] = useState('');
@@ -55,6 +56,7 @@ export default function AccountsSection({
   function resetPersonalOtpFlow() {
     setOtpStep('phone');
     setPhoneCodeHash('');
+    setTempSession('');
     setOtpCode('');
     setRequires2FA(false);
     setTwoFactorPassword('');
@@ -102,6 +104,7 @@ export default function AccountsSection({
       const res = await apiRequest<{
         ok: boolean;
         phoneCodeHash: string;
+        tempSession?: string;
         phoneNumber: string;
         message: string;
       }>('/api/accounts/otp/request', token, {
@@ -109,6 +112,7 @@ export default function AccountsSection({
         body: JSON.stringify({ label, phoneNumber }),
       });
       setPhoneCodeHash(res.phoneCodeHash);
+      setTempSession(res.tempSession || '');
       setPhoneNumber(res.phoneNumber);
       setOtpStep('code');
       setFeedback({ type: 'ok', text: res.message });
@@ -143,16 +147,21 @@ export default function AccountsSection({
           phoneNumber,
           phoneCodeHash,
           otpCode,
+          tempSession: tempSession || undefined,
           twoFactorPassword: twoFactorPassword || undefined,
         }),
       });
 
       const data = (await res.json().catch(() => ({}))) as {
         requires2FA?: boolean;
+        tempSession?: string;
         error?: string;
       };
 
       if (res.status === 428 || data.requires2FA) {
+        if (data.tempSession) {
+          setTempSession(data.tempSession);
+        }
         setRequires2FA(true);
         setFeedback({
           type: 'err',

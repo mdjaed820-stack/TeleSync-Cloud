@@ -15,6 +15,15 @@ import {
   verifyPassword,
   verifySessionToken,
 } from '../lib/crypto';
+import { logToDb } from '../lib/logger';
+import {
+  computeCronSlot,
+  computeNextRunAt,
+  normalizeDailyTime,
+  normalizeTimezone,
+  runDbBatch,
+  toSqliteUtc,
+} from '../lib/scheduler';
 import {
   ALL_WEEKDAYS,
   sanitizeHttpUrl,
@@ -29,17 +38,20 @@ import type {
   Plan,
   PostLog,
   PostTemplate,
+  ScheduleRow,
+  ScheduleType,
   SiteBranding,
+  SystemLog,
   TargetGroup,
   TemplateCategory,
   TgAccountPublic,
   UserProfile,
 } from '../lib/types';
 import {
+  checkBridgeHealthPublic,
   dispatchSingleTask,
   parseActiveDaysJson,
   parseButtonsJson,
-  pingPythonBridgeKeepAlive,
   resolveBridgeConnection,
   runScheduledCronDispatch,
 } from './dispatcher';
@@ -83,6 +95,7 @@ const otpVerifySchema = z.object({
   phoneNumber: z.string().trim().min(7).max(24),
   phoneCodeHash: z.string().trim().min(4).max(160),
   otpCode: z.string().trim().min(4).max(12),
+  tempSession: z.string().max(4096).optional(),
   twoFactorPassword: z.string().max(128).optional(),
 });
 
@@ -120,7 +133,9 @@ const createTaskSchema = z.object({
   mediaUrl: z.string().max(500).default(''),
   buttons: z.array(postButtonSchema).max(6).default([]),
   spintaxEnabled: z.boolean().default(true),
+  scheduleType: z.enum(['interval', 'daily_time']).default('interval'),
   intervalMinutes: z.number().int().min(5).max(1440),
+  dailyTime: z.string().regex(/^\d{2}:\d{2}$/).nullable().optional(),
   antiBanMinSec: z.number().int().min(0).max(180).default(3),
   antiBanMaxSec: z.number().int().min(0).max(300).default(12),
   quietHoursEnabled: z.boolean().default(false),
@@ -165,14 +180,17 @@ const adminSettingsSchema = z.object({
   google_login_enabled: z.enum(['0', '1']).optional(),
   google_client_id: z.string().trim().max(240).optional(),
   google_client_secret: z.string().max(256).optional(),
-  app_base_url: z.string().max(300).optional(),
-  mtproto_bridge_url: z.string().max(300).optional(),
-  bridge_secret: z.string().max(256).optional(),
   mtproto_bridge_timeout_ms: z.string().regex(/^\d{3,4}$/).default('3000'),
   payment_gateway_url: z.string().max(300).default(''),
   default_flood_wait_pause: z.enum(['0', '1']).default('1'),
   max_cron_batch_size: z.string().regex(/^\d{1,2}$/).default('25'),
   maintenance_mode: z.enum(['0', '1']).default('0'),
+});
+
+const adminPaymentSettingsSchema = z.object({
+  takapulse_enabled: z.union([z.enum(['0', '1']), z.boolean()]),
+  takapulse_base_url: z.string().max(300).default(''),
+  takapulse_brand_key: z.string().max(256).optional(),
 });
 
 const SESSION_COOKIE_NAME = 'telesync_session';
@@ -557,6 +575,48 @@ async function getSetting(c: Context<HonoAppEnv>, key: string, fallback = ''): P
   return row?.value ?? fallback;
 }
 
+async function loadTakaPulseRuntimeConfig(c: Context<HonoAppEnv>): Promise<{
+  enabled: boolean;
+  baseUrl: string;
+  brandKey: string;
+  hasBrandKey: boolean;
+}> {
+  const [enabledRes, baseUrlRes, legacyUrlRes, brandKeyRes] = await runDbBatch(c.env.DB, [
+    c.env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind('takapulse_enabled'),
+    c.env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind('takapulse_base_url'),
+    c.env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind('payment_gateway_url'),
+    c.env.DB.prepare('SELECT value FROM settings WHERE key = ?').bind('takapulse_brand_key'),
+  ]);
+
+  const rawEnabled = String(enabledRes?.results?.[0]?.value ?? '').trim();
+  const dbBaseUrl = String(baseUrlRes?.results?.[0]?.value ?? '').trim().replace(/\/+$/, '');
+  const legacyBaseUrl = String(legacyUrlRes?.results?.[0]?.value ?? '').trim().replace(/\/+$/, '');
+  const rawDbKey = String(brandKeyRes?.results?.[0]?.value ?? '').trim();
+
+  let dbBrandKey = rawDbKey;
+  if (rawDbKey.startsWith('v1:')) {
+    try {
+      dbBrandKey = await decryptSecret(rawDbKey, c.env.ENCRYPTION_KEY);
+    } catch {
+      dbBrandKey = '';
+    }
+  }
+
+  const baseUrl = (dbBaseUrl || legacyBaseUrl || c.env.PAYMENT_GATEWAY_URL || '')
+    .trim()
+    .replace(/\/+$/, '');
+  const brandKey = (dbBrandKey || c.env.PAYMENT_GATEWAY_API_KEY || '').trim();
+  const hasBrandKey = Boolean(brandKey);
+  const enabled = rawEnabled === '1' || (!rawEnabled && Boolean(baseUrl && brandKey));
+
+  return {
+    enabled,
+    baseUrl,
+    brandKey,
+    hasBrandKey,
+  };
+}
+
 async function loadUserWithPlan(c: Context<HonoAppEnv>, userId: string): Promise<UserProfile | null> {
   const user = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
     .bind(userId)
@@ -662,16 +722,22 @@ function maskPhone(phone: string): string {
 export function createHonoApp() {
   const app = new Hono<HonoAppEnv>();
 
-  // Enforce Cache-Control: no-store across all account, task, log, billing, auth, and admin APIs
+  // Enforce Cache-Control: no-store across private APIs; allow lightweight caching on public/static endpoints
   app.use('/api/*', async (c: Context<HonoAppEnv>, next) => {
     await next();
-    if (!c.req.path.startsWith('/api/media/branding/')) {
+    const path = c.req.path;
+    const isCacheable =
+      path.startsWith('/api/media/branding/') ||
+      path === '/api/public/branding' ||
+      path === '/api/health';
+    if (!isCacheable) {
       c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       c.header('Pragma', 'no-cache');
     }
   });
 
   app.get('/api/health', (c: Context<HonoAppEnv>) => {
+    c.header('Cache-Control', 'public, max-age=10');
     return c.json({ ok: true, service: 'TeleSync Cloud', timestamp: new Date().toISOString() });
   });
 
@@ -680,6 +746,7 @@ export function createHonoApp() {
       loadSiteBranding(c),
       resolveSiteOrigin(c),
     ]);
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     return c.json({ branding, detectedOrigin });
   });
 
@@ -1356,22 +1423,61 @@ export function createHonoApp() {
       const data = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
         phone_code_hash?: string;
+        temp_session?: string;
+        error_code?: string;
+        retry_after?: number;
         detail?: string;
         error?: string;
       };
+      if (res.status === 429 || data.error_code === 'FLOOD_WAIT') {
+        await logToDb(c.env.DB, {
+          level: 'warn',
+          category: 'bridge',
+          userId: auth.id,
+          message: 'Bridge /auth/send-code hit FLOOD_WAIT',
+          meta: { retryAfter: data.retry_after ?? null, phoneMasked: maskPhone(normalizedPhone) },
+        });
+        return c.json(
+          { error: data.detail || data.error || 'Telegram rate limit active. Please wait and retry.' },
+          429
+        );
+      }
       if (!res.ok || !data.phone_code_hash) {
+        await logToDb(c.env.DB, {
+          level: 'error',
+          category: 'bridge',
+          userId: auth.id,
+          message: `Bridge /auth/send-code failed (HTTP ${res.status})`,
+          meta: { detail: data.detail || data.error || null, phoneMasked: maskPhone(normalizedPhone) },
+        });
         return c.json(
           { error: data.detail || data.error || 'Could not request Telegram verification code.' },
           400
         );
       }
+      await logToDb(c.env.DB, {
+        level: 'info',
+        category: 'bridge',
+        userId: auth.id,
+        message: 'Bridge /auth/send-code succeeded',
+        meta: { stateless: Boolean(data.temp_session), phoneMasked: maskPhone(normalizedPhone) },
+      });
       return c.json({
         ok: true,
         phoneCodeHash: data.phone_code_hash,
+        tempSession: data.temp_session || '',
         phoneNumber: normalizedPhone,
         message: 'Verification code sent to your Telegram app. Enter the code below to finish.',
       });
-    } catch {
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      await logToDb(c.env.DB, {
+        level: 'error',
+        category: 'bridge',
+        userId: auth.id,
+        message: isTimeout ? 'Bridge /auth/send-code timed out' : 'Bridge /auth/send-code error',
+        meta: { isTimeout, phoneMasked: maskPhone(normalizedPhone) },
+      });
       return c.json(
         { error: 'Verification service took too long to respond. Please try again in a moment.' },
         504
@@ -1437,6 +1543,8 @@ export function createHonoApp() {
             phone_number: normalizedPhone,
             phone_code_hash: parsed.data.phoneCodeHash,
             otp_code: parsed.data.otpCode,
+            temp_session: parsed.data.tempSession || undefined,
+            two_factor_password: parsed.data.twoFactorPassword || undefined,
             password: parsed.data.twoFactorPassword || undefined,
           }),
           signal: controller.signal,
@@ -1444,29 +1552,78 @@ export function createHonoApp() {
         const data = (await res.json().catch(() => ({}))) as {
           ok?: boolean;
           session_string?: string;
+          temp_session?: string;
           username?: string;
+          error_code?: string;
+          retry_after?: number;
           detail?: string;
           error?: string;
         };
 
         if (res.status === 428) {
+          await logToDb(c.env.DB, {
+            level: 'info',
+            category: 'bridge',
+            userId: auth.id,
+            message: 'Bridge /auth/verify-code requires 2FA password',
+            meta: {
+              phoneMasked: maskPhone(normalizedPhone),
+              hasUpdatedTempSession: Boolean(data.temp_session),
+            },
+          });
           return c.json(
             {
               requires2FA: true,
+              tempSession: data.temp_session || parsed.data.tempSession || '',
               error: data.detail || 'Enter your Telegram Two-Step Verification password to finish.',
             },
             428
           );
         }
+        if (res.status === 429 || data.error_code === 'FLOOD_WAIT') {
+          await logToDb(c.env.DB, {
+            level: 'warn',
+            category: 'bridge',
+            userId: auth.id,
+            message: 'Bridge /auth/verify-code hit FLOOD_WAIT',
+            meta: { retryAfter: data.retry_after ?? null, phoneMasked: maskPhone(normalizedPhone) },
+          });
+          return c.json(
+            { error: data.detail || data.error || 'Telegram rate limit active. Please wait and retry.' },
+            429
+          );
+        }
         if (!res.ok || !data.session_string) {
+          await logToDb(c.env.DB, {
+            level: 'error',
+            category: 'bridge',
+            userId: auth.id,
+            message: `Bridge /auth/verify-code failed (HTTP ${res.status})`,
+            meta: { detail: data.detail || data.error || null, phoneMasked: maskPhone(normalizedPhone) },
+          });
           return c.json(
             { error: data.detail || data.error || 'Verification failed. Check the code and retry.' },
             400
           );
         }
+        await logToDb(c.env.DB, {
+          level: 'info',
+          category: 'bridge',
+          userId: auth.id,
+          message: 'Bridge /auth/verify-code connected personal account',
+          meta: { username: data.username || null, phoneMasked: maskPhone(normalizedPhone) },
+        });
         sessionString = data.session_string;
         username = data.username || '';
-      } catch {
+      } catch (err) {
+        const isTimeout = err instanceof Error && err.name === 'AbortError';
+        await logToDb(c.env.DB, {
+          level: 'error',
+          category: 'bridge',
+          userId: auth.id,
+          message: isTimeout ? 'Bridge /auth/verify-code timed out' : 'Bridge /auth/verify-code error',
+          meta: { isTimeout, phoneMasked: maskPhone(normalizedPhone) },
+        });
         return c.json(
           { error: 'Verification service timed out. Please request a fresh code and retry.' },
           504
@@ -1757,33 +1914,36 @@ export function createHonoApp() {
     const auth = await requireAuth(c);
     if (auth instanceof Response) return auth;
 
-    const [tasksRes, groupsRes, accountsRes] = await Promise.all([
-      c.env.DB.prepare('SELECT * FROM autopost_tasks WHERE user_id = ? ORDER BY created_at DESC')
-        .bind(auth.id)
-        .all<Record<string, unknown>>(),
-      c.env.DB.prepare('SELECT * FROM target_groups WHERE user_id = ? ORDER BY created_at ASC')
-        .bind(auth.id)
-        .all<TargetGroup>(),
+    const [tasksBatch, groupsBatch, accountsBatch, schedulesBatch] = await runDbBatch(c.env.DB, [
+      c.env.DB.prepare('SELECT * FROM autopost_tasks WHERE user_id = ? ORDER BY created_at DESC').bind(auth.id),
+      c.env.DB.prepare('SELECT * FROM target_groups WHERE user_id = ? ORDER BY created_at ASC').bind(auth.id),
       c.env.DB.prepare(
         'SELECT id, user_id, account_type, label, telegram_username, phone_masked, api_id, credential_preview, status, flood_wait_until, last_checked_at, created_at FROM tg_accounts WHERE user_id = ? ORDER BY created_at DESC'
-      )
-        .bind(auth.id)
-        .all<TgAccountPublic>(),
+      ).bind(auth.id),
+      c.env.DB.prepare('SELECT * FROM schedules WHERE user_id = ?').bind(auth.id),
     ]);
 
-    const accountMap = new Map((accountsRes.results || []).map((a) => [a.id, a]));
+    const taskRows = (tasksBatch?.results || []) as Record<string, unknown>[];
+    const groupRows = (groupsBatch?.results || []) as unknown as TargetGroup[];
+    const accountRows = (accountsBatch?.results || []) as unknown as TgAccountPublic[];
+    const scheduleRows = (schedulesBatch?.results || []) as unknown as ScheduleRow[];
+
+    const accountMap = new Map(accountRows.map((a) => [a.id, a]));
+    const scheduleMap = new Map(scheduleRows.map((s) => [s.task_id, s]));
     const groupsByTask = new Map<string, TargetGroup[]>();
-    for (const grp of groupsRes.results || []) {
+    for (const grp of groupRows) {
       const list = groupsByTask.get(grp.task_id) || [];
       list.push(grp);
       groupsByTask.set(grp.task_id, list);
     }
 
-    const tasks: AutopostTask[] = (tasksRes.results || []).map((t) => {
+    const tasks: AutopostTask[] = taskRows.map((t) => {
+      const id = String(t.id);
       const acc = accountMap.get(String(t.account_id));
+      const sched = scheduleMap.get(id);
       return {
         ...(t as unknown as AutopostTask),
-        media_type: (String(t.media_type || 'none') as MediaType),
+        media_type: String(t.media_type || 'none') as MediaType,
         media_url: String(t.media_url || ''),
         buttons: parseButtonsJson(t.buttons_json ? String(t.buttons_json) : '[]'),
         active_days: parseActiveDaysJson(t.active_days_json ? String(t.active_days_json) : null),
@@ -1791,9 +1951,12 @@ export function createHonoApp() {
         active_start_time: String(t.active_start_time || '09:00'),
         active_end_time: String(t.active_end_time || '23:30'),
         schedule_timezone: String(t.schedule_timezone || 'Asia/Dhaka'),
+        schedule_type: (sched?.schedule_type || 'interval') as ScheduleType,
+        daily_time: sched?.daily_time ?? null,
+        cron_slot: sched?.cron_slot || `interval:${Number(t.interval_minutes || 15)}m`,
         account_label: acc?.label ?? 'Removed slot',
         account_type: acc?.account_type ?? 'bot',
-        groups: groupsByTask.get(String(t.id)) || [],
+        groups: groupsByTask.get(id) || [],
       };
     });
 
@@ -1856,19 +2019,36 @@ export function createHonoApp() {
       .map((b) => ({ label: b.label.trim(), url: sanitizeHttpUrl(b.url) }))
       .filter((b) => b.label && b.url);
     const now = new Date().toISOString();
-    const nextRun = new Date(Date.now() + data.intervalMinutes * 60_000).toISOString();
+    const nowSqlite = toSqliteUtc();
+    const scheduleType: ScheduleType = data.scheduleType || 'interval';
+    const dailyTime = scheduleType === 'daily_time' ? normalizeDailyTime(data.dailyTime) || '09:00' : null;
+    const timezone = normalizeTimezone(data.scheduleTimezone);
+    const cronSlot = computeCronSlot({
+      scheduleType,
+      intervalMinutes: data.intervalMinutes,
+      dailyTime,
+      timezone,
+    });
+    const nextRunDate = computeNextRunAt({
+      scheduleType,
+      intervalMinutes: data.intervalMinutes,
+      dailyTime,
+      timezone,
+    });
+    const nextRun = nextRunDate.toISOString();
+    const nextRunSqlite = toSqliteUtc(nextRunDate);
     const taskId = generateId('tsk');
 
-    await c.env.DB.prepare(
-      `INSERT INTO autopost_tasks (
-        id, user_id, account_id, template_id, name, source_type, source_ref, source_message_id,
-        mode, message_template, media_type, media_url, buttons_json, spintax_enabled, interval_minutes,
-        anti_ban_min_sec, anti_ban_max_sec, quiet_hours_enabled, active_start_time, active_end_time,
-        schedule_timezone, active_days_json, flood_wait_pause, sandbox_mode,
-        status, next_run_at, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-      .bind(
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        `INSERT INTO autopost_tasks (
+          id, user_id, account_id, template_id, name, source_type, source_ref, source_message_id,
+          mode, message_template, media_type, media_url, buttons_json, spintax_enabled, interval_minutes,
+          anti_ban_min_sec, anti_ban_max_sec, quiet_hours_enabled, active_start_time, active_end_time,
+          schedule_timezone, active_days_json, flood_wait_pause, sandbox_mode,
+          status, next_run_at, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).bind(
         taskId,
         auth.id,
         data.accountId,
@@ -1889,7 +2069,7 @@ export function createHonoApp() {
         data.quietHoursEnabled ? 1 : 0,
         data.activeStartTime,
         data.activeEndTime,
-        data.scheduleTimezone,
+        timezone,
         JSON.stringify(data.activeDays.length ? data.activeDays : ALL_WEEKDAYS),
         data.floodWaitPause ? 1 : 0,
         data.sandboxMode ? 1 : 0,
@@ -1897,18 +2077,41 @@ export function createHonoApp() {
         nextRun,
         now,
         now
-      )
-      .run();
+      ),
+      c.env.DB.prepare(
+        `INSERT INTO schedules (
+          id, task_id, user_id, schedule_type, interval_minutes, daily_time, timezone, cron_slot, status, next_run_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(task_id) DO UPDATE SET
+          schedule_type = excluded.schedule_type,
+          interval_minutes = excluded.interval_minutes,
+          daily_time = excluded.daily_time,
+          timezone = excluded.timezone,
+          cron_slot = excluded.cron_slot,
+          status = excluded.status,
+          next_run_at = excluded.next_run_at,
+          updated_at = excluded.updated_at`
+      ).bind(
+        generateId('sch'),
+        taskId,
+        auth.id,
+        scheduleType,
+        data.intervalMinutes,
+        dailyTime,
+        timezone,
+        cronSlot,
+        'active',
+        nextRunSqlite,
+        nowSqlite
+      ),
+      ...data.groups.map((grp) =>
+        c.env.DB.prepare(
+          'INSERT INTO target_groups (id, task_id, user_id, chat_id, title, is_active, last_status, health_status, consecutive_failures, auto_paused, last_error_tip, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0, 0, NULL, ?)'
+        ).bind(generateId('grp'), taskId, auth.id, grp.chatId, grp.title, 'idle', 'healthy', now)
+      ),
+    ]);
 
-    for (const grp of data.groups) {
-      await c.env.DB.prepare(
-        'INSERT INTO target_groups (id, task_id, user_id, chat_id, title, is_active, last_status, health_status, consecutive_failures, auto_paused, last_error_tip, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0, 0, NULL, ?)'
-      )
-        .bind(generateId('grp'), taskId, auth.id, grp.chatId, grp.title, 'idle', 'healthy', now)
-        .run();
-    }
-
-    return c.json({ id: taskId, status: 'active' }, 201);
+    return c.json({ id: taskId, status: 'active', cron_slot: cronSlot }, 201);
   });
 
   app.patch('/api/tasks/:id', async (c: Context<HonoAppEnv>) => {
@@ -1946,15 +2149,32 @@ export function createHonoApp() {
       .map((b) => ({ label: b.label.trim(), url: sanitizeHttpUrl(b.url) }))
       .filter((b) => b.label && b.url);
     const now = new Date().toISOString();
+    const nowSqlite = toSqliteUtc();
+    const scheduleType: ScheduleType = data.scheduleType || 'interval';
+    const dailyTime = scheduleType === 'daily_time' ? normalizeDailyTime(data.dailyTime) || '09:00' : null;
+    const timezone = normalizeTimezone(data.scheduleTimezone);
+    const cronSlot = computeCronSlot({
+      scheduleType,
+      intervalMinutes: data.intervalMinutes,
+      dailyTime,
+      timezone,
+    });
+    const nextRunDate = computeNextRunAt({
+      scheduleType,
+      intervalMinutes: data.intervalMinutes,
+      dailyTime,
+      timezone,
+    });
+    const nextRunSqlite = toSqliteUtc(nextRunDate);
 
-    await c.env.DB.prepare(
-      `UPDATE autopost_tasks SET template_id = ?, name = ?, source_type = ?, source_ref = ?, source_message_id = ?,
-       mode = ?, message_template = ?, media_type = ?, media_url = ?, buttons_json = ?,
-       spintax_enabled = ?, interval_minutes = ?, anti_ban_min_sec = ?, anti_ban_max_sec = ?,
-       quiet_hours_enabled = ?, active_start_time = ?, active_end_time = ?, schedule_timezone = ?,
-       active_days_json = ?, flood_wait_pause = ?, sandbox_mode = ?, updated_at = ? WHERE id = ? AND user_id = ?`
-    )
-      .bind(
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        `UPDATE autopost_tasks SET template_id = ?, name = ?, source_type = ?, source_ref = ?, source_message_id = ?,
+         mode = ?, message_template = ?, media_type = ?, media_url = ?, buttons_json = ?,
+         spintax_enabled = ?, interval_minutes = ?, anti_ban_min_sec = ?, anti_ban_max_sec = ?,
+         quiet_hours_enabled = ?, active_start_time = ?, active_end_time = ?, schedule_timezone = ?,
+         active_days_json = ?, flood_wait_pause = ?, sandbox_mode = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+      ).bind(
         data.templateId ?? null,
         data.name,
         data.sourceType,
@@ -1972,29 +2192,49 @@ export function createHonoApp() {
         data.quietHoursEnabled ? 1 : 0,
         data.activeStartTime,
         data.activeEndTime,
-        data.scheduleTimezone,
+        timezone,
         JSON.stringify(data.activeDays.length ? data.activeDays : ALL_WEEKDAYS),
         data.floodWaitPause ? 1 : 0,
         data.sandboxMode ? 1 : 0,
         now,
         id,
         auth.id
-      )
-      .run();
+      ),
+      c.env.DB.prepare(
+        `INSERT INTO schedules (
+          id, task_id, user_id, schedule_type, interval_minutes, daily_time, timezone, cron_slot, status, next_run_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(task_id) DO UPDATE SET
+          schedule_type = excluded.schedule_type,
+          interval_minutes = excluded.interval_minutes,
+          daily_time = excluded.daily_time,
+          timezone = excluded.timezone,
+          cron_slot = excluded.cron_slot,
+          status = excluded.status,
+          next_run_at = excluded.next_run_at,
+          updated_at = excluded.updated_at`
+      ).bind(
+        generateId('sch'),
+        id,
+        auth.id,
+        scheduleType,
+        data.intervalMinutes,
+        dailyTime,
+        timezone,
+        cronSlot,
+        String(existing.status || 'active'),
+        nextRunSqlite,
+        nowSqlite
+      ),
+      c.env.DB.prepare('DELETE FROM target_groups WHERE task_id = ? AND user_id = ?').bind(id, auth.id),
+      ...data.groups.map((grp) =>
+        c.env.DB.prepare(
+          'INSERT INTO target_groups (id, task_id, user_id, chat_id, title, is_active, last_status, health_status, consecutive_failures, auto_paused, last_error_tip, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0, 0, NULL, ?)'
+        ).bind(generateId('grp'), id, auth.id, grp.chatId, grp.title, 'idle', 'healthy', now)
+      ),
+    ]);
 
-    await c.env.DB.prepare('DELETE FROM target_groups WHERE task_id = ? AND user_id = ?')
-      .bind(id, auth.id)
-      .run();
-
-    for (const grp of data.groups) {
-      await c.env.DB.prepare(
-        'INSERT INTO target_groups (id, task_id, user_id, chat_id, title, is_active, last_status, health_status, consecutive_failures, auto_paused, last_error_tip, created_at) VALUES (?, ?, ?, ?, ?, 1, ?, ?, 0, 0, NULL, ?)'
-      )
-        .bind(generateId('grp'), id, auth.id, grp.chatId, grp.title, 'idle', 'healthy', now)
-        .run();
-    }
-
-    return c.json({ ok: true });
+    return c.json({ ok: true, cron_slot: cronSlot });
   });
 
   app.post('/api/tasks/:id/toggle', async (c: Context<HonoAppEnv>) => {
@@ -2017,15 +2257,27 @@ export function createHonoApp() {
 
     const nextStatus = task.status === 'active' ? 'paused' : 'active';
     const now = new Date().toISOString();
-    const nextRun = new Date(
-      Date.now() + Math.max(5, Number(task.interval_minutes || 15)) * 60_000
-    ).toISOString();
+    const nowSqlite = toSqliteUtc();
+    const existingSchedule = await c.env.DB.prepare('SELECT * FROM schedules WHERE task_id = ?')
+      .bind(id)
+      .first<ScheduleRow>();
+    const nextDate = computeNextRunAt({
+      scheduleType: existingSchedule?.schedule_type || 'interval',
+      intervalMinutes: existingSchedule?.interval_minutes || Math.max(5, Number(task.interval_minutes || 15)),
+      dailyTime: existingSchedule?.daily_time,
+      timezone: existingSchedule?.timezone || String(task.schedule_timezone || 'UTC'),
+    });
+    const nextRun = nextDate.toISOString();
+    const nextRunSqlite = toSqliteUtc(nextDate);
 
-    await c.env.DB.prepare(
-      'UPDATE autopost_tasks SET status = ?, last_error = ?, next_run_at = ?, updated_at = ? WHERE id = ?'
-    )
-      .bind(nextStatus, nextStatus === 'active' ? null : task.last_error ?? null, nextRun, now, id)
-      .run();
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        'UPDATE autopost_tasks SET status = ?, last_error = ?, next_run_at = ?, updated_at = ? WHERE id = ?'
+      ).bind(nextStatus, nextStatus === 'active' ? null : task.last_error ?? null, nextRun, now, id),
+      c.env.DB.prepare(
+        'UPDATE schedules SET status = ?, next_run_at = ?, updated_at = ? WHERE task_id = ?'
+      ).bind(nextStatus, nextRunSqlite, nowSqlite, id),
+    ]);
 
     return c.json({ ok: true, status: nextStatus });
   });
@@ -2094,9 +2346,10 @@ export function createHonoApp() {
     if (auth instanceof Response) return auth;
 
     const id = c.req.param('id');
-    await c.env.DB.prepare('DELETE FROM autopost_tasks WHERE id = ? AND user_id = ?')
-      .bind(id, auth.id)
-      .run();
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare('DELETE FROM schedules WHERE task_id = ? AND user_id = ?').bind(id, auth.id),
+      c.env.DB.prepare('DELETE FROM autopost_tasks WHERE id = ? AND user_id = ?').bind(id, auth.id),
+    ]);
 
     return c.json({ ok: true });
   });
@@ -2160,19 +2413,16 @@ export function createHonoApp() {
     const auth = await requireAuth(c);
     if (auth instanceof Response) return auth;
 
-    const [plansRes, ordersRes] = await Promise.all([
+    const [plansRes, ordersRes, tp] = await Promise.all([
       c.env.DB.prepare('SELECT * FROM plans WHERE is_active = 1 ORDER BY price_bdt ASC').all<Plan>(),
       c.env.DB.prepare('SELECT * FROM payment_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 30')
         .bind(auth.id)
         .all<PaymentOrder>(),
+      loadTakaPulseRuntimeConfig(c),
     ]);
 
     const plans = plansRes.results || [];
     const planMap = new Map(plans.map((p) => [p.id, p.name]));
-    const gatewayUrl =
-      (await getSetting(c, 'payment_gateway_url', c.env.PAYMENT_GATEWAY_URL || '')) ||
-      c.env.PAYMENT_GATEWAY_URL ||
-      '';
 
     return c.json({
       plans,
@@ -2180,7 +2430,7 @@ export function createHonoApp() {
         ...o,
         plan_name: planMap.get(o.plan_id) || o.plan_id,
       })),
-      gatewayConfigured: Boolean(gatewayUrl && c.env.PAYMENT_GATEWAY_API_KEY),
+      gatewayConfigured: Boolean(tp.enabled && tp.baseUrl && tp.brandKey),
     });
   });
 
@@ -2213,17 +2463,13 @@ export function createHonoApp() {
 
     const orderId = generateId('ord');
     const now = new Date().toISOString();
-    const [appBaseUrl, branding] = await Promise.all([
+    const [appBaseUrl, branding, tp] = await Promise.all([
       resolveSiteOrigin(c),
       loadSiteBranding(c),
+      loadTakaPulseRuntimeConfig(c),
     ]);
-    const gatewayUrlSetting = await getSetting(
-      c,
-      'payment_gateway_url',
-      c.env.PAYMENT_GATEWAY_URL || ''
-    );
-    const gatewayUrl = (gatewayUrlSetting || c.env.PAYMENT_GATEWAY_URL || '').trim();
-    const apiKey = (c.env.PAYMENT_GATEWAY_API_KEY || '').trim();
+    const gatewayUrl = tp.baseUrl;
+    const apiKey = tp.brandKey;
 
     const requestPayload = {
       order_id: orderId,
@@ -2235,7 +2481,7 @@ export function createHonoApp() {
       description: `${branding.site_name} — ${plan.name} (30 Days)`,
       success_url: `${appBaseUrl}/?tab=billing&payment=success&order=${orderId}`,
       cancel_url: `${appBaseUrl}/?tab=billing&payment=cancelled&order=${orderId}`,
-      webhook_url: `${appBaseUrl}/api/billing/webhook/takapulse`,
+      webhook_url: `${appBaseUrl}/api/webhooks/takapulse`,
     };
 
     let checkoutUrl = '';
@@ -2243,7 +2489,7 @@ export function createHonoApp() {
     let note = '';
     let mode: 'live' | 'preview_sandbox' = 'preview_sandbox';
 
-    if (gatewayUrl && apiKey) {
+    if (tp.enabled && gatewayUrl && apiKey) {
       const checked = validateExternalServiceUrl(gatewayUrl);
       if (!checked.ok) {
         return c.json({ error: checked.error }, 400);
@@ -2351,11 +2597,8 @@ export function createHonoApp() {
     const auth = await requireAuth(c);
     if (auth instanceof Response) return auth;
 
-    const gatewayUrl =
-      (await getSetting(c, 'payment_gateway_url', c.env.PAYMENT_GATEWAY_URL || '')) ||
-      c.env.PAYMENT_GATEWAY_URL ||
-      '';
-    if (gatewayUrl && c.env.PAYMENT_GATEWAY_API_KEY) {
+    const tp = await loadTakaPulseRuntimeConfig(c);
+    if (tp.enabled && tp.baseUrl && tp.brandKey) {
       return c.json(
         { error: 'Live TakaPulse payments are confirmed automatically via signed callback.' },
         403
@@ -2395,22 +2638,53 @@ export function createHonoApp() {
     return c.json({ ok: true, user: updatedUser });
   });
 
-  app.post('/api/billing/webhook/takapulse', async (c: Context<HonoAppEnv>) => {
+  const handleTakaPulseWebhook = async (c: Context<HonoAppEnv>) => {
     const rawBody = await c.req.text();
-    const webhookSecret = (c.env.PAYMENT_GATEWAY_WEBHOOK_SECRET || '').trim();
-    if (webhookSecret) {
-      const signature = c.req.header('x-takapulse-signature') || '';
-      const valid = await verifyHmacSha256Hex(rawBody, signature, webhookSecret);
-      if (!valid) {
+    const tp = await loadTakaPulseRuntimeConfig(c);
+    const envWebhookSecret = (c.env.PAYMENT_GATEWAY_WEBHOOK_SECRET || '').trim();
+    const effectiveSecret = (envWebhookSecret || tp.brandKey || '').trim();
+
+    if (effectiveSecret) {
+      const signature = (c.req.header('x-takapulse-signature') || '').trim();
+      const headerKey = (
+        c.req.header('x-brand-key') ||
+        c.req.header('x-api-key') ||
+        c.req.header('authorization')?.replace(/^Bearer\s+/i, '') ||
+        ''
+      ).trim();
+
+      let verified = false;
+      if (signature) {
+        if (envWebhookSecret && (await verifyHmacSha256Hex(rawBody, signature, envWebhookSecret))) {
+          verified = true;
+        } else if (tp.brandKey && (await verifyHmacSha256Hex(rawBody, signature, tp.brandKey))) {
+          verified = true;
+        }
+      } else if (headerKey && tp.brandKey && timingSafeEqualStrings(headerKey, tp.brandKey)) {
+        verified = true;
+      }
+
+      if (!verified) {
+        await logToDb(c.env.DB, {
+          level: 'warn',
+          category: 'admin',
+          message: 'Rejected TakaPulse webhook with invalid signature or key',
+        });
         return c.json({ error: 'Invalid webhook signature' }, 401);
       }
     }
 
-    const payload = JSON.parse(rawBody || '{}') as {
-      order_id?: string;
-      status?: string;
-      transaction_id?: string;
-    };
+    let payload: { order_id?: string; status?: string; transaction_id?: string } = {};
+    try {
+      payload = JSON.parse(rawBody || '{}') as {
+        order_id?: string;
+        status?: string;
+        transaction_id?: string;
+      };
+    } catch {
+      return c.json({ error: 'Invalid JSON payload' }, 400);
+    }
+
     if (!payload.order_id) {
       return c.json({ error: 'Missing order_id' }, 400);
     }
@@ -2426,23 +2700,21 @@ export function createHonoApp() {
     if (payload.status === 'paid' || payload.status === 'completed' || payload.status === 'success') {
       if (order.status !== 'paid') {
         const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
-        await c.env.DB.prepare(
-          'UPDATE payment_orders SET status = ?, gateway_response_note = ?, updated_at = ? WHERE id = ?'
-        )
-          .bind(
+        await runDbBatch(c.env.DB, [
+          c.env.DB.prepare(
+            'UPDATE payment_orders SET status = ?, gateway_response_note = ?, updated_at = ? WHERE id = ?'
+          ).bind(
             'paid',
             payload.transaction_id
               ? `Verified by TakaPulse (${payload.transaction_id})`
               : 'Verified by TakaPulse',
             now,
             order.id
-          )
-          .run();
-        await c.env.DB.prepare(
-          'UPDATE users SET plan_id = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
-        )
-          .bind(order.plan_id, expiresAt, now, order.user_id)
-          .run();
+          ),
+          c.env.DB.prepare(
+            'UPDATE users SET plan_id = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
+          ).bind(order.plan_id, expiresAt, now, order.user_id),
+        ]);
       }
     } else if (payload.status === 'failed' || payload.status === 'cancelled') {
       await c.env.DB.prepare(
@@ -2453,7 +2725,10 @@ export function createHonoApp() {
     }
 
     return c.json({ ok: true });
-  });
+  };
+
+  app.post('/api/webhooks/takapulse', handleTakaPulseWebhook);
+  app.post('/api/billing/webhook/takapulse', handleTakaPulseWebhook);
 
   // ==================== ADMIN CONTROL PANEL ====================
 
@@ -2461,73 +2736,72 @@ export function createHonoApp() {
     const admin = await requireAdmin(c);
     if (admin instanceof Response) return admin;
 
+    // Single round-trip D1 batch for ultra-fast admin dashboard loads
     const [
-      usersCount,
-      accountsCount,
-      tasksCount,
-      activeTasksCount,
-      floodWaitTasksCount,
-      sentLogsCount,
-      failedLogsCount,
+      usersCountRes,
+      accountsCountRes,
+      tasksCountRes,
+      activeTasksCountRes,
+      floodWaitTasksCountRes,
+      sentLogsCountRes,
+      failedLogsCountRes,
       recentTasksRes,
       ordersRes,
       plansRes,
       usersRes,
-    ] = await Promise.all([
-      c.env.DB.prepare('SELECT COUNT(*) as count FROM users').first<{ count: number }>(),
-      c.env.DB.prepare('SELECT COUNT(*) as count FROM tg_accounts').first<{ count: number }>(),
-      c.env.DB.prepare('SELECT COUNT(*) as count FROM autopost_tasks').first<{ count: number }>(),
-      c.env.DB.prepare("SELECT COUNT(*) as count FROM autopost_tasks WHERE status = 'active'").first<{
-        count: number;
-      }>(),
-      c.env.DB.prepare("SELECT COUNT(*) as count FROM autopost_tasks WHERE status = 'flood_wait'").first<{
-        count: number;
-      }>(),
-      c.env.DB.prepare('SELECT COUNT(*) as count FROM post_logs WHERE status = ?')
-        .bind('sent')
-        .first<{ count: number }>(),
-      c.env.DB.prepare('SELECT COUNT(*) as count FROM post_logs WHERE status = ?')
-        .bind('failed')
-        .first<{ count: number }>(),
-      c.env.DB.prepare('SELECT * FROM autopost_tasks ORDER BY updated_at DESC LIMIT 40').all<
-        Record<string, unknown>
-      >(),
-      c.env.DB.prepare('SELECT * FROM payment_orders ORDER BY created_at DESC LIMIT 50').all<PaymentOrder>(),
-      c.env.DB.prepare('SELECT * FROM plans ORDER BY price_bdt ASC').all<Plan>(),
+    ] = await runDbBatch(c.env.DB, [
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM users'),
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM tg_accounts'),
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM autopost_tasks'),
+      c.env.DB.prepare("SELECT COUNT(*) as count FROM autopost_tasks WHERE status = 'active'"),
+      c.env.DB.prepare("SELECT COUNT(*) as count FROM autopost_tasks WHERE status = 'flood_wait'"),
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM post_logs WHERE status = ?').bind('sent'),
+      c.env.DB.prepare('SELECT COUNT(*) as count FROM post_logs WHERE status = ?').bind('failed'),
+      c.env.DB.prepare('SELECT * FROM autopost_tasks ORDER BY updated_at DESC LIMIT 40'),
+      c.env.DB.prepare('SELECT * FROM payment_orders ORDER BY created_at DESC LIMIT 50'),
+      c.env.DB.prepare('SELECT * FROM plans ORDER BY price_bdt ASC'),
       c.env.DB.prepare(
         'SELECT id, email, display_name, role, plan_id, status, plan_expires_at, created_at FROM users ORDER BY created_at DESC'
-      ).all<UserProfile>(),
+      ),
     ]);
 
-    const userEmailMap = new Map((usersRes.results || []).map((u) => [u.id, u.email]));
-    const planNameMap = new Map((plansRes.results || []).map((p) => [p.id, p.name]));
+    const firstCount = (batchRes?: { results: Record<string, unknown>[] }) =>
+      Number(batchRes?.results?.[0]?.count ?? 0);
 
-    const paidRevenueBdt = (ordersRes.results || [])
+    const userRows = (usersRes?.results || []) as unknown as UserProfile[];
+    const planRows = (plansRes?.results || []) as unknown as Plan[];
+    const orderRows = (ordersRes?.results || []) as unknown as PaymentOrder[];
+    const taskRows = (recentTasksRes?.results || []) as Record<string, unknown>[];
+
+    const userEmailMap = new Map(userRows.map((u) => [u.id, u.email]));
+    const planNameMap = new Map(planRows.map((p) => [p.id, p.name]));
+
+    const paidRevenueBdt = orderRows
       .filter((o) => o.status === 'paid')
       .reduce((acc, o) => acc + Number(o.amount_bdt || 0), 0);
 
     return c.json({
       metrics: {
-        totalUsers: Number(usersCount?.count ?? 0),
-        totalAccounts: Number(accountsCount?.count ?? 0),
-        totalTasks: Number(tasksCount?.count ?? 0),
-        activeTasks: Number(activeTasksCount?.count ?? 0),
-        floodWaitTasks: Number(floodWaitTasksCount?.count ?? 0),
-        totalSent: Number(sentLogsCount?.count ?? 0),
-        totalFailed: Number(failedLogsCount?.count ?? 0),
+        totalUsers: firstCount(usersCountRes),
+        totalAccounts: firstCount(accountsCountRes),
+        totalTasks: firstCount(tasksCountRes),
+        activeTasks: firstCount(activeTasksCountRes),
+        floodWaitTasks: firstCount(floodWaitTasksCountRes),
+        totalSent: firstCount(sentLogsCountRes),
+        totalFailed: firstCount(failedLogsCountRes),
         paidRevenueBdt,
       },
-      tasks: (recentTasksRes.results || []).map((t) => ({
+      tasks: taskRows.map((t) => ({
         ...t,
         owner_email: userEmailMap.get(String(t.user_id)) || 'unknown',
       })),
-      orders: (ordersRes.results || []).map((o) => ({
+      orders: orderRows.map((o) => ({
         ...o,
         user_email: userEmailMap.get(o.user_id) || 'unknown',
         plan_name: planNameMap.get(o.plan_id) || o.plan_id,
       })),
-      plans: plansRes.results || [],
-      users: (usersRes.results || []).map((u) => ({
+      plans: planRows,
+      users: userRows.map((u) => ({
         ...u,
         plan_name: planNameMap.get(u.plan_id) || u.plan_id,
       })),
@@ -2604,17 +2878,13 @@ export function createHonoApp() {
       map[r.key] = r.value;
     }
 
-    const appBaseUrl =
-      map.app_base_url || map.mtproto_bridge_url || c.env.MTPROTO_BRIDGE_URL || '';
-    const secretConfigured = Boolean(map.bridge_secret_enc || c.env.MTPROTO_BRIDGE_SECRET);
-    const secretPreview = map.bridge_secret_preview || (c.env.MTPROTO_BRIDGE_SECRET ? 'env ••••' : '');
-
     const googleSecretConfigured = Boolean(
       map.google_client_secret_enc || c.env.GOOGLE_CLIENT_SECRET
     );
     const googleSecretPreview =
       map.google_client_secret_preview || (c.env.GOOGLE_CLIENT_SECRET ? 'env ••••' : '');
 
+    // Never expose BRIDGE_URL, BRIDGE_SECRET, or any bridge source details to the frontend
     return c.json({
       settings: {
         site_url: map.site_url ?? '',
@@ -2627,14 +2897,9 @@ export function createHonoApp() {
         google_client_id: map.google_client_id || c.env.GOOGLE_CLIENT_ID || '',
         google_client_secret_configured: googleSecretConfigured,
         google_client_secret_preview: googleSecretPreview,
-        app_base_url: appBaseUrl,
-        mtproto_bridge_url: appBaseUrl,
-        bridge_secret_configured: secretConfigured,
-        bridge_secret_preview: secretPreview,
-        bridge_last_status: map.bridge_last_status || (appBaseUrl ? 'offline' : 'unconfigured'),
+        bridge_last_status: map.bridge_last_status === 'connected' || map.bridge_last_status === 'online' ? 'connected' : 'offline',
         bridge_last_latency_ms: map.bridge_last_latency_ms || '',
         bridge_last_ping_at: map.bridge_last_ping_at || '',
-        bridge_last_cron_result: map.bridge_last_cron_result || '',
         mtproto_bridge_timeout_ms: map.mtproto_bridge_timeout_ms ?? '3000',
         payment_gateway_url: map.payment_gateway_url ?? c.env.PAYMENT_GATEWAY_URL ?? '',
         default_flood_wait_pause: map.default_flood_wait_pause ?? '1',
@@ -2655,11 +2920,6 @@ export function createHonoApp() {
       return c.json({ error: 'Invalid settings payload.' }, 400);
     }
 
-    const rawAppUrl = (parsed.data.app_base_url ?? parsed.data.mtproto_bridge_url ?? '').trim();
-    const bridgeCheck = validateExternalServiceUrl(rawAppUrl);
-    if (!bridgeCheck.ok) {
-      return c.json({ error: `Server Base URL: ${bridgeCheck.error}` }, 400);
-    }
     const gatewayCheck = validateExternalServiceUrl(parsed.data.payment_gateway_url);
     if (!gatewayCheck.ok) {
       return c.json({ error: `Payment Gateway URL: ${gatewayCheck.error}` }, 400);
@@ -2677,8 +2937,6 @@ export function createHonoApp() {
 
     const now = new Date().toISOString();
     const pairs: Array<[string, string]> = [
-      ['app_base_url', bridgeCheck.normalizedUrl],
-      ['mtproto_bridge_url', bridgeCheck.normalizedUrl],
       ['mtproto_bridge_timeout_ms', parsed.data.mtproto_bridge_timeout_ms],
       ['payment_gateway_url', gatewayCheck.normalizedUrl],
       ['default_flood_wait_pause', parsed.data.default_flood_wait_pause],
@@ -2712,28 +2970,130 @@ export function createHonoApp() {
       pairs.push(['google_client_secret_preview', maskCredential(newGoogleSecret)]);
     }
 
-    const newSecret = (parsed.data.bridge_secret || '').trim();
-    if (newSecret) {
-      if (newSecret.length < 16) {
-        return c.json({ error: 'Bridge secret must be at least 16 characters long.' }, 400);
-      }
-      const enc = await encryptSecret(newSecret, c.env.ENCRYPTION_KEY);
-      pairs.push(['bridge_secret_enc', enc]);
-      pairs.push(['bridge_secret_preview', maskCredential(newSecret)]);
-    }
-
-    for (const [key, value] of pairs) {
-      await c.env.DB.prepare(
-        'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+    await runDbBatch(
+      c.env.DB,
+      pairs.map(([key, value]) =>
+        c.env.DB.prepare(
+          'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+        ).bind(key, value, now)
       )
-        .bind(key, value, now)
-        .run();
-    }
+    );
+
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: admin.id,
+      message: 'Admin updated platform settings',
+      meta: {
+        googleSecretRotated: Boolean(newGoogleSecret),
+        updatedKeys: pairs.map(([k]) => k),
+      },
+    });
 
     return c.json({
       ok: true,
-      normalizedAppBaseUrl: bridgeCheck.normalizedUrl,
       detectedOrigin: await resolveSiteOrigin(c),
+    });
+  });
+
+  app.get('/api/admin/payment-settings', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const [tp, detectedOrigin, enabledRow, baseUrlRow] = await Promise.all([
+      loadTakaPulseRuntimeConfig(c),
+      resolveSiteOrigin(c),
+      c.env.DB.prepare('SELECT value FROM settings WHERE key = ?')
+        .bind('takapulse_enabled')
+        .first<{ value: string }>(),
+      c.env.DB.prepare('SELECT value FROM settings WHERE key = ?')
+        .bind('takapulse_base_url')
+        .first<{ value: string }>(),
+    ]);
+
+    const storedEnabled = enabledRow?.value;
+    const takapulseEnabled =
+      storedEnabled === '1' || storedEnabled === '0'
+        ? storedEnabled
+        : tp.enabled
+          ? '1'
+          : '0';
+
+    return c.json({
+      takapulse_enabled: takapulseEnabled,
+      takapulse_base_url: (baseUrlRow?.value ?? tp.baseUrl ?? '').trim().replace(/\/+$/, ''),
+      has_brand_key: tp.hasBrandKey,
+      brand_key_preview: tp.brandKey ? maskCredential(tp.brandKey) : '',
+      detected_origin: detectedOrigin,
+    });
+  });
+
+  app.post('/api/admin/payment-settings', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = adminPaymentSettingsSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid TakaPulse settings payload.' }, 400);
+    }
+
+    const takapulseEnabled =
+      parsed.data.takapulse_enabled === true || parsed.data.takapulse_enabled === '1' ? '1' : '0';
+    const rawBaseUrl = parsed.data.takapulse_base_url.trim().replace(/\/+$/, '');
+    const urlCheck = validateExternalServiceUrl(rawBaseUrl);
+    if (!urlCheck.ok) {
+      return c.json({ error: `App Base URL: ${urlCheck.error}` }, 400);
+    }
+
+    if (takapulseEnabled === '1' && !urlCheck.normalizedUrl) {
+      return c.json({ error: 'Enter a valid TakaPulse App Base URL before enabling TakaPulse.' }, 400);
+    }
+
+    const now = new Date().toISOString();
+    const pairs: Array<[string, string]> = [
+      ['takapulse_enabled', takapulseEnabled],
+      ['takapulse_base_url', urlCheck.normalizedUrl],
+      ['payment_gateway_url', urlCheck.normalizedUrl],
+    ];
+
+    const newBrandKey = (parsed.data.takapulse_brand_key || '').trim();
+    if (newBrandKey) {
+      if (newBrandKey.length < 6) {
+        return c.json({ error: 'Brand Key must be at least 6 characters long.' }, 400);
+      }
+      pairs.push(['takapulse_brand_key', newBrandKey]);
+    }
+
+    await runDbBatch(
+      c.env.DB,
+      pairs.map(([key, value]) =>
+        c.env.DB.prepare(
+          'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+        ).bind(key, value, now)
+      )
+    );
+
+    const updatedConfig = await loadTakaPulseRuntimeConfig(c);
+
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: admin.id,
+      message: 'Admin updated TakaPulse payment settings',
+      meta: {
+        takapulse_enabled: takapulseEnabled,
+        takapulse_base_url: urlCheck.normalizedUrl || null,
+        brand_key_updated: Boolean(newBrandKey),
+      },
+    });
+
+    return c.json({
+      ok: true,
+      takapulse_enabled: takapulseEnabled,
+      takapulse_base_url: urlCheck.normalizedUrl,
+      has_brand_key: updatedConfig.hasBrandKey,
+      brand_key_preview: updatedConfig.brandKey ? maskCredential(updatedConfig.brandKey) : '',
     });
   });
 
@@ -2835,12 +3195,28 @@ export function createHonoApp() {
     return c.json({ ok: true, kind });
   });
 
+  app.get('/api/admin/bridge-health', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const health = await checkBridgeHealthPublic(c.env);
+    return c.json(health);
+  });
+
+  app.post('/api/admin/bridge-health', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const health = await checkBridgeHealthPublic(c.env);
+    return c.json(health);
+  });
+
   app.post('/api/admin/bridge/probe', async (c: Context<HonoAppEnv>) => {
     const admin = await requireAdmin(c);
     if (admin instanceof Response) return admin;
 
-    const pingResult = await pingPythonBridgeKeepAlive(c.env, 'admin-test');
-    return c.json(pingResult);
+    const health = await checkBridgeHealthPublic(c.env);
+    return c.json(health);
   });
 
   app.get('/api/admin/check-update', async (c: Context<HonoAppEnv>) => {
@@ -3012,8 +3388,85 @@ export function createHonoApp() {
     const admin = await requireAdmin(c);
     if (admin instanceof Response) return admin;
 
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: admin.id,
+      message: 'Admin manually triggered scheduled dispatch cycle',
+      meta: { trigger: 'manual-admin-trigger' },
+    });
+
     const summary = await runScheduledCronDispatch(c.env, 'manual-admin-trigger');
     return c.json({ summary });
+  });
+
+  app.get('/api/admin/logs', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const rawLevel = (c.req.query('level') || '').trim().toLowerCase();
+    const rawCategory = (c.req.query('category') || '').trim().toLowerCase();
+    const rawLimit = Number(c.req.query('limit') || '100');
+    const limit = Number.isFinite(rawLimit) ? Math.max(1, Math.min(500, Math.floor(rawLimit))) : 100;
+
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
+    if (rawLevel === 'info' || rawLevel === 'warn' || rawLevel === 'error') {
+      clauses.push('level = ?');
+      params.push(rawLevel);
+    }
+    if (
+      rawCategory === 'general' ||
+      rawCategory === 'auth' ||
+      rawCategory === 'dispatch' ||
+      rawCategory === 'bridge' ||
+      rawCategory === 'admin' ||
+      rawCategory === 'cron'
+    ) {
+      clauses.push('category = ?');
+      params.push(rawCategory);
+    }
+
+    const whereSql = clauses.length > 0 ? ` WHERE ${clauses.join(' AND ')}` : '';
+    params.push(limit);
+
+    const res = await c.env.DB.prepare(
+      `SELECT * FROM system_logs${whereSql} ORDER BY created_at DESC LIMIT ?`
+    )
+      .bind(...params)
+      .all<SystemLog>();
+
+    return c.json({ logs: res.results || [] });
+  });
+
+  app.delete('/api/admin/logs', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const rawDays = c.req.query('days');
+    const days = rawDays !== undefined ? Number(rawDays) : NaN;
+    if (Number.isFinite(days) && days > 0) {
+      const cutoff = new Date(Date.now() - Math.floor(days) * 24 * 60 * 60 * 1000).toISOString();
+      await c.env.DB.prepare('DELETE FROM system_logs WHERE created_at < ?').bind(cutoff).run();
+      await logToDb(c.env.DB, {
+        level: 'info',
+        category: 'admin',
+        userId: admin.id,
+        message: `Admin pruned system logs older than ${Math.floor(days)} day(s)`,
+        meta: { cutoff },
+      });
+      return c.json({ ok: true, prunedOlderThanDays: Math.floor(days) });
+    }
+
+    await c.env.DB.prepare('DELETE FROM system_logs').run();
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: admin.id,
+      message: 'Admin cleared all system logs',
+    });
+    return c.json({ ok: true, cleared: true });
   });
 
   app.notFound(async (c: Context<HonoAppEnv>) => {

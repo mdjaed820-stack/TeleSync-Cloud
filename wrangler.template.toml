@@ -29,7 +29,7 @@ APP_VERSION = "1.0.0"
 MTPROTO_BRIDGE_TIMEOUT_MS = "3000"
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["* * * * *"]
 
 [observability]
 enabled = true

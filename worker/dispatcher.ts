@@ -1,4 +1,6 @@
 import { decryptSecret, generateId } from '../lib/crypto';
+import { logToDb } from '../lib/logger';
+import { computeNextRunAt, runDbBatch, toSqliteUtc } from '../lib/scheduler';
 import {
   ALL_WEEKDAYS,
   computeAntiBanDelaySec,
@@ -9,12 +11,15 @@ import {
 } from '../lib/spintax';
 import type {
   AccountType,
+  BridgeHealthPublic,
+  D1DatabaseLike,
   DispatchMode,
   GroupHealthStatus,
   KeepAlivePingResult,
   LogStatus,
   MediaType,
   PostButton,
+  ScheduleRow,
   SourceType,
   TargetGroup,
   TransportType,
@@ -139,37 +144,36 @@ export function parseActiveDaysJson(raw?: string | null): WeekdayKey[] {
 }
 
 /**
- * Resolves the external Python MTProto bridge URL and shared X-Bridge-Secret
- * from D1 settings (falling back to environment secrets).
+ * Resolves the internal MTProto bridge strictly from backend Worker env vars.
+ * Never reads editable D1 settings and never exposes values to the frontend.
  */
 export async function resolveBridgeConnection(
   env: WorkerBindings
 ): Promise<BridgeConnectionConfig> {
-  const [appBaseUrl, legacyUrl, secretEnc, timeoutStr] = await Promise.all([
-    getSettingValue(env, 'app_base_url', ''),
-    getSettingValue(env, 'mtproto_bridge_url', env.MTPROTO_BRIDGE_URL || ''),
-    getSettingValue(env, 'bridge_secret_enc', ''),
-    getSettingValue(env, 'mtproto_bridge_timeout_ms', env.MTPROTO_BRIDGE_TIMEOUT_MS || '3000'),
-  ]);
+  const baseUrl = (env.BRIDGE_URL || env.MTPROTO_BRIDGE_URL || '').trim().replace(/\/+$/, '');
+  const secret = (env.BRIDGE_SECRET || env.MTPROTO_BRIDGE_SECRET || '').trim();
+  const timeoutMs = Math.max(500, Math.min(3000, Number(env.MTPROTO_BRIDGE_TIMEOUT_MS) || 3000));
 
-  let secret = env.MTPROTO_BRIDGE_SECRET || '';
-  if (secretEnc) {
-    try {
-      secret = await decryptSecret(secretEnc, env.ENCRYPTION_KEY);
-    } catch {
-      // Keep env fallback if decryption key rotated
-    }
-  }
+  return { baseUrl, secret, timeoutMs };
+}
 
+/**
+ * Checks internal MTProto bridge connectivity and returns ONLY sanitized status + latency.
+ */
+export async function checkBridgeHealthPublic(
+  env: WorkerBindings
+): Promise<BridgeHealthPublic> {
+  const res = await pingPythonBridgeKeepAlive(env, 'admin-test');
   return {
-    baseUrl: (appBaseUrl || legacyUrl || env.MTPROTO_BRIDGE_URL || '').trim().replace(/\/+$/, ''),
-    secret: secret.trim(),
-    timeoutMs: Math.max(500, Math.min(3000, Number(timeoutStr) || 3000)),
+    ok: res.ok,
+    status: res.ok ? 'connected' : 'offline',
+    latencyMs: res.latencyMs,
+    lastCheckedAt: res.lastPingAt,
   };
 }
 
 /**
- * Sends POST {app_base_url}/keep-alive with X-Bridge-Secret and stores live status + latency.
+ * Sends POST {BRIDGE_URL}/keep-alive with X-Bridge-Secret and stores live status + latency.
  */
 export async function pingPythonBridgeKeepAlive(
   env: WorkerBindings,
@@ -181,15 +185,13 @@ export async function pingPythonBridgeKeepAlive(
   if (!conn.baseUrl) {
     const result: KeepAlivePingResult = {
       ok: false,
-      status: 'unconfigured',
+      status: 'offline',
       latencyMs: 0,
       lastPingAt,
-      message: 'Python server URL (app_base_url) is not configured yet.',
+      message: 'Bridge service is offline.',
     };
-    await upsertSetting(env, 'bridge_last_status', 'unconfigured');
-    if (source === 'cron') {
-      await upsertSetting(env, 'bridge_last_cron_result', `Skipped (${lastPingAt.slice(11, 16)} UTC): URL not set`);
-    }
+    await upsertSetting(env, 'bridge_last_status', 'offline');
+    await upsertSetting(env, 'bridge_last_ping_at', lastPingAt);
     return result;
   }
 
@@ -200,7 +202,7 @@ export async function pingPythonBridgeKeepAlive(
       status: 'offline',
       latencyMs: 0,
       lastPingAt,
-      message: checked.ok ? 'Invalid server URL.' : checked.error,
+      message: 'Bridge service is offline.',
     };
     await upsertSetting(env, 'bridge_last_status', 'offline');
     await upsertSetting(env, 'bridge_last_ping_at', lastPingAt);
@@ -215,6 +217,7 @@ export async function pingPythonBridgeKeepAlive(
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (conn.secret) {
       headers['X-Bridge-Secret'] = conn.secret;
+      headers['Authorization'] = `Bearer ${conn.secret}`;
     }
 
     const res = await fetch(`${checked.normalizedUrl}/keep-alive`, {
@@ -224,42 +227,57 @@ export async function pingPythonBridgeKeepAlive(
     });
     const latencyMs = Math.max(1, Date.now() - started);
     const ok = res.ok;
-    const status = ok ? 'online' : 'offline';
+    const status = ok ? 'connected' : 'offline';
     const message = ok
-      ? `Server Online (HTTP ${res.status} in ${latencyMs}ms)`
-      : `Server returned HTTP ${res.status} (${latencyMs}ms)`;
+      ? `Connected (${latencyMs}ms)`
+      : `Offline (${latencyMs}ms)`;
 
     await Promise.all([
-      upsertSetting(env, 'bridge_last_status', status),
-      upsertSetting(env, 'bridge_last_latency_ms', String(latencyMs)),
-      upsertSetting(env, 'bridge_last_ping_at', lastPingAt),
-      source === 'cron'
-        ? upsertSetting(
-            env,
-            'bridge_last_cron_result',
-            `${ok ? 'OK' : 'WARN'} · HTTP ${res.status} · ${latencyMs}ms`
-          )
-        : Promise.resolve(),
+      runDbBatch(env.DB, [
+        env.DB.prepare(
+          'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+        ).bind('bridge_last_status', status, lastPingAt),
+        env.DB.prepare(
+          'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+        ).bind('bridge_last_latency_ms', String(latencyMs), lastPingAt),
+        env.DB.prepare(
+          'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+        ).bind('bridge_last_ping_at', lastPingAt, lastPingAt),
+      ]),
+      logToDb(env.DB, {
+        level: ok ? 'info' : 'warn',
+        category: 'bridge',
+        message: `Bridge health check ${ok ? 'connected' : 'offline'} (${source})`,
+        meta: { httpStatus: res.status, latencyMs, source },
+      }),
     ]);
 
     return { ok, status, httpStatus: res.status, latencyMs, lastPingAt, message };
   } catch (err) {
     const latencyMs = Math.max(1, Date.now() - started);
     const isAbort = err instanceof Error && err.name === 'AbortError';
-    const message = isAbort
-      ? `Keep-alive timed out after ${conn.timeoutMs}ms`
-      : 'Server unreachable or starting up';
 
     await Promise.all([
-      upsertSetting(env, 'bridge_last_status', 'offline'),
-      upsertSetting(env, 'bridge_last_latency_ms', String(latencyMs)),
-      upsertSetting(env, 'bridge_last_ping_at', lastPingAt),
-      source === 'cron'
-        ? upsertSetting(env, 'bridge_last_cron_result', `Offline · ${message}`)
-        : Promise.resolve(),
+      runDbBatch(env.DB, [
+        env.DB.prepare(
+          'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+        ).bind('bridge_last_status', 'offline', lastPingAt),
+        env.DB.prepare(
+          'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+        ).bind('bridge_last_latency_ms', String(latencyMs), lastPingAt),
+        env.DB.prepare(
+          'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+        ).bind('bridge_last_ping_at', lastPingAt, lastPingAt),
+      ]),
+      logToDb(env.DB, {
+        level: 'error',
+        category: 'bridge',
+        message: `Bridge health check failed (${isAbort ? 'timeout' : 'unreachable'})`,
+        meta: { isTimeout: isAbort, latencyMs, source },
+      }),
     ]);
 
-    return { ok: false, status: 'offline', latencyMs, lastPingAt, message };
+    return { ok: false, status: 'offline', latencyMs, lastPingAt, message: 'Offline' };
   } finally {
     clearTimeout(timer);
   }
@@ -404,6 +422,7 @@ async function callTelegramBotApi(
 }
 
 async function callMtprotoBridge(
+  db: D1DatabaseLike,
   conn: BridgeConnectionConfig,
   payload: Record<string, unknown>
 ): Promise<{
@@ -456,6 +475,12 @@ async function callMtprotoBridge(
     };
 
     if (res.ok && data.ok !== false) {
+      await logToDb(db, {
+        level: 'info',
+        category: 'dispatch',
+        message: 'Bridge /dispatch delivered message',
+        meta: { targetChatId: payload.target_chat_id, mode: payload.mode, httpStatus: res.status },
+      });
       return {
         ok: true,
         status: 'sent',
@@ -466,6 +491,16 @@ async function callMtprotoBridge(
     }
 
     if (res.status === 429 || data.error_code === 'FLOOD_WAIT') {
+      await logToDb(db, {
+        level: 'warn',
+        category: 'dispatch',
+        message: 'Bridge /dispatch triggered FLOOD_WAIT cooldown',
+        meta: {
+          targetChatId: payload.target_chat_id,
+          retryAfterSec: data.retry_after ?? 120,
+          httpStatus: res.status,
+        },
+      });
       return {
         ok: false,
         status: 'flood_wait',
@@ -476,6 +511,16 @@ async function callMtprotoBridge(
       };
     }
 
+    await logToDb(db, {
+      level: 'error',
+      category: 'dispatch',
+      message: `Bridge /dispatch failed (HTTP ${res.status})`,
+      meta: {
+        targetChatId: payload.target_chat_id,
+        errorCode: data.error_code || `RELAY_${res.status}`,
+        error: data.error || null,
+      },
+    });
     return {
       ok: false,
       status: 'failed',
@@ -485,6 +530,12 @@ async function callMtprotoBridge(
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
+    await logToDb(db, {
+      level: 'error',
+      category: 'dispatch',
+      message: isAbort ? 'Bridge /dispatch timed out' : 'Bridge /dispatch request error',
+      meta: { targetChatId: payload.target_chat_id, isTimeout: isAbort },
+    });
     return {
       ok: false,
       status: 'failed',
@@ -700,7 +751,7 @@ export async function dispatchSingleTask(
         retryAfterSec = res.retryAfterSec;
       }
     } else {
-      const res = await callMtprotoBridge(bridgeConn, {
+      const res = await callMtprotoBridge(env.DB, bridgeConn, {
         account_id: account.id,
         api_id: account.api_id,
         api_hash: decryptedApiHash,
@@ -839,14 +890,45 @@ export async function dispatchSingleTask(
   };
 }
 
+/**
+ * Single shared 1-minute Cloudflare Cron Trigger for all users.
+ * Queries ONLY due jobs via composite index (`idx_schedules_due`).
+ * Exits immediately in <2ms on idle ticks without pinging keep-alive.
+ * Batch-updates `next_run_at` across all executed jobs with `env.DB.batch([...])`.
+ */
 export async function runScheduledCronDispatch(
   env: WorkerBindings,
-  cronExpression = '*/5 * * * *'
+  cronExpression = '* * * * *'
 ): Promise<CronDispatchSummary> {
   const executedAt = new Date().toISOString();
-  const keepAlive = await pingPythonBridgeKeepAlive(env, 'cron');
-  const maintenance = await getSettingValue(env, 'maintenance_mode', '0');
+  const nowSqlite = toSqliteUtc();
 
+  // ONE fast indexed query for due jobs across all users (shared cron slots)
+  const dueRes = await env.DB.prepare(
+    `SELECT * FROM schedules
+     WHERE status = 'active' AND next_run_at <= datetime('now')
+     ORDER BY next_run_at ASC
+     LIMIT ?`
+  )
+    .bind(25)
+    .all<ScheduleRow>();
+
+  const dueSchedules = dueRes.results || [];
+
+  // Idle tick fast exit (<2ms): do NOT ping keep-alive or read extra settings
+  if (dueSchedules.length === 0) {
+    return {
+      cron: cronExpression,
+      executedAt,
+      dueTasksFound: 0,
+      totalSent: 0,
+      totalFailed: 0,
+      floodWaits: 0,
+      outcomes: [],
+    };
+  }
+
+  const maintenance = await getSettingValue(env, 'maintenance_mode', '0');
   if (maintenance === '1') {
     return {
       cron: cronExpression,
@@ -855,47 +937,78 @@ export async function runScheduledCronDispatch(
       totalSent: 0,
       totalFailed: 0,
       floodWaits: 0,
-      keepAlive,
       outcomes: [],
     };
   }
 
-  const maxBatch = Math.max(
-    1,
-    Math.min(50, Number(await getSettingValue(env, 'max_cron_batch_size', '25')) || 25)
-  );
-
-  const dueRes = await env.DB.prepare(
-    `SELECT id FROM autopost_tasks
-     WHERE status = 'active' AND next_run_at <= ?
-     ORDER BY next_run_at ASC
-     LIMIT ?`
-  )
-    .bind(executedAt, maxBatch)
-    .all<{ id: string }>();
-
-  const dueIds = (dueRes.results || []).map((r) => r.id);
   const outcomes: DispatchOutcome[] = [];
+  const batchUpdates = [];
   let totalSent = 0;
   let totalFailed = 0;
   let floodWaits = 0;
 
-  for (const id of dueIds) {
-    const outcome = await dispatchSingleTask(env, id);
+  for (const sched of dueSchedules) {
+    const outcome = await dispatchSingleTask(env, sched.task_id);
     outcomes.push(outcome);
     totalSent += outcome.sent;
     totalFailed += outcome.failed;
     if (outcome.floodWaitTriggered) floodWaits += 1;
+
+    const nextDate = computeNextRunAt({
+      scheduleType: sched.schedule_type || 'interval',
+      intervalMinutes: sched.interval_minutes || 15,
+      dailyTime: sched.daily_time,
+      timezone: sched.timezone || 'UTC',
+      fromDate: new Date(),
+    });
+    const nextSqlite = toSqliteUtc(nextDate);
+    const nextIso = nextDate.toISOString();
+    const nextStatus = outcome.floodWaitTriggered ? 'flood_wait' : sched.status;
+
+    batchUpdates.push(
+      env.DB.prepare(
+        'UPDATE schedules SET status = ?, next_run_at = ?, last_run_at = ?, updated_at = ? WHERE task_id = ?'
+      ).bind(nextStatus, nextSqlite, nowSqlite, nowSqlite, sched.task_id)
+    );
+    batchUpdates.push(
+      env.DB.prepare(
+        'UPDATE autopost_tasks SET status = ?, last_run_at = ?, next_run_at = ?, last_error = ?, updated_at = ? WHERE id = ?'
+      ).bind(
+        nextStatus,
+        executedAt,
+        nextIso,
+        outcome.floodWaitTriggered ? 'Cooldown triggered' : null,
+        executedAt,
+        sched.task_id
+      )
+    );
   }
+
+  if (batchUpdates.length > 0) {
+    await runDbBatch(env.DB, batchUpdates);
+  }
+
+  await logToDb(env.DB, {
+    level: totalFailed > 0 || floodWaits > 0 ? 'warn' : 'info',
+    category: 'cron',
+    message: `Shared cron dispatched ${dueSchedules.length} due job(s) (${totalSent} sent, ${totalFailed} failed, ${floodWaits} flood waits)`,
+    meta: {
+      cron: cronExpression,
+      dueTasksFound: dueSchedules.length,
+      slots: [...new Set(dueSchedules.map((s) => s.cron_slot))],
+      totalSent,
+      totalFailed,
+      floodWaits,
+    },
+  });
 
   return {
     cron: cronExpression,
     executedAt,
-    dueTasksFound: dueIds.length,
+    dueTasksFound: dueSchedules.length,
     totalSent,
     totalFailed,
     floodWaits,
-    keepAlive,
     outcomes,
   };
 }
