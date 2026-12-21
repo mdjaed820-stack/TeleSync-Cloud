@@ -254,8 +254,13 @@ export interface R2BucketLike {
   delete?(key: string): Promise<void>;
 }
 
+export interface FetcherLike {
+  fetch(input: Request | string | URL, init?: RequestInit): Promise<Response>;
+}
+
 export interface WorkerBindings {
   DB: D1DatabaseLike;
+  ASSETS?: FetcherLike;
   MEDIA_BUCKET?: R2BucketLike;
   APP_URL?: string;
   APP_VERSION?: string;

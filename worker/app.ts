@@ -3016,5 +3016,15 @@ export function createHonoApp() {
     return c.json({ summary });
   });
 
+  app.notFound(async (c: Context<HonoAppEnv>) => {
+    if (c.req.path.startsWith('/api/')) {
+      return c.json({ error: 'Not Found' }, 404);
+    }
+    if (c.env.ASSETS) {
+      return c.env.ASSETS.fetch(c.req.raw);
+    }
+    return c.text('Not Found', 404);
+  });
+
   return app;
 }

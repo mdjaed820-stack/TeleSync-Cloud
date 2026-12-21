@@ -106,7 +106,26 @@ jobs:
           else
             npm install
           fi
-          npm run build
+
+          # Exclude the local Next.js API proxy route during static export;
+          # Cloudflare Workers serves /api/* directly from worker/index.ts.
+          restore_api() {
+            if [ -d /tmp/next-api-backup ]; then
+              mkdir -p app
+              rm -rf app/api
+              mv /tmp/next-api-backup app/api
+            fi
+          }
+          trap restore_api EXIT
+          if [ -d app/api ]; then
+            rm -rf /tmp/next-api-backup
+            mv app/api /tmp/next-api-backup
+          fi
+
+          NEXT_OUTPUT=export npm run build
+          test -f out/index.html
+          restore_api
+          trap - EXIT
           sed -i '/^STEP_ERROR=/d' "$GITHUB_ENV" || true
 
       - name: Provision D1 Database & Apply Migrations
