@@ -70,7 +70,7 @@ jobs:
             const r2Prefix = String(ctx.r2_prefix || ctx.r2_media_prefix || workerName).trim();
             const masterR2Bucket = String(ctx.master_r2_bucket || "").trim();
 
-            if (!cfApiToken || !cfAccountId || !workerName || !customDomain) {
+            if (!cfApiToken || !cfAccountId || !workerName) {
               console.error("Missing required deployment context fields.");
               process.exit(1);
             }
@@ -143,9 +143,13 @@ jobs:
           RESOLVED_D1_ID="$RESOLVED_D1_ID" node -e '
             const fs = require("fs");
             const tpl = fs.readFileSync("wrangler.template.toml", "utf8");
+            const customDomain = String(process.env.CUSTOM_DOMAIN || "")
+              .trim()
+              .replace(/^https?:\/\//i, "")
+              .replace(/\/+$/, "");
             const replacements = {
               "__WORKER_NAME__": process.env.WORKER_NAME || "",
-              "__CUSTOM_DOMAIN__": process.env.CUSTOM_DOMAIN || "",
+              "__CUSTOM_DOMAIN__": customDomain,
               "__D1_NAME__": process.env.D1_NAME || "",
               "__D1_ID__": process.env.RESOLVED_D1_ID || "",
               "__DEPLOYMENT_ID__": process.env.DEPLOYMENT_ID || "",
@@ -156,6 +160,12 @@ jobs:
             for (const [token, value] of Object.entries(replacements)) {
               output = output.split(token).join(value);
             }
+
+            if (customDomain && !customDomain.toLowerCase().endsWith(".workers.dev")) {
+              const routesLine = `routes = [{ pattern = "${customDomain}/*", zone_name = "${customDomain}" }]`;
+              output = output.replace(/^workers_dev\s*=\s*true$/m, `workers_dev = true\n${routesLine}`);
+            }
+
             fs.writeFileSync("wrangler.toml", output, "utf8");
           '
 

@@ -7,10 +7,7 @@ name = "__WORKER_NAME__"
 main = "worker/index.ts"
 compatibility_date = "2025-05-01"
 compatibility_flags = ["nodejs_compat"]
-
-routes = [
-  { pattern = "__CUSTOM_DOMAIN__/*", zone_name = "__CUSTOM_DOMAIN__" }
-]
+workers_dev = true
 
 [[d1_databases]]
 binding = "DB"
