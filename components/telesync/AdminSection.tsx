@@ -681,7 +681,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
           disabled={runningCron}
           className="px-4 py-2 min-h-[40px] rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 active:scale-[0.98] transition-transform"
         >
-          <Activity className="w-4 h-4" />
+          {runningCron ? (
+            <Loader2 className="w-4 h-4 animate-spin" />
+          ) : (
+            <Activity className="w-4 h-4" />
+          )}
           {runningCron ? 'Dispatching Queue...' : 'Run Due Queue Now'}
         </button>
       </div>
@@ -689,13 +693,26 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
       {feedback && (
         <div
           role="status"
-          className={`p-3.5 rounded-xl border text-xs font-medium ${
+          className={`p-3.5 rounded-xl border text-xs font-medium flex flex-wrap items-center justify-between gap-2 ${
             feedback.type === 'ok'
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
               : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
           }`}
         >
-          {feedback.text}
+          <span>{feedback.text}</span>
+          {feedback.type === 'err' && (
+            <button
+              type="button"
+              onClick={() => {
+                setFeedback(null);
+                void loadAdmin();
+              }}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1 transition-colors shrink-0"
+            >
+              <RefreshCw className="w-3 h-3" />
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -1988,7 +2005,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         onClick={handleProbeBridge}
                         className="w-full h-11 px-4 rounded-xl border border-indigo-400/30 bg-indigo-500/15 hover:bg-indigo-500/25 disabled:opacity-60 text-xs font-semibold text-indigo-100 inline-flex items-center justify-center gap-2 transition-colors active:scale-[0.98]"
                       >
-                        <RefreshCw className={`w-4 h-4 ${probingBridge ? 'animate-spin' : ''}`} />
+                        {probingBridge ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-4 h-4" />
+                        )}
                         {probingBridge ? 'Testing Connection...' : 'Test Connection'}
                       </button>
                     </ObsidianCard>
@@ -2042,13 +2063,13 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               htmlFor="setting-timeout"
                               className="block text-xs font-semibold text-zinc-300"
                             >
-                              Request Timeout (ms, max 3000)
+                              Request Timeout (ms, max 15000)
                             </label>
                             <input
                               id="setting-timeout"
                               type="number"
                               min={500}
-                              max={3000}
+                              max={15000}
                               value={settings.mtproto_bridge_timeout_ms}
                               onChange={(e) =>
                                 setSettings((s) => ({
@@ -2058,6 +2079,10 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                               }
                               className="w-full h-11 px-3.5 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
                             />
+                            <p className="text-[11px] text-zinc-500">
+                              Default 3000ms for background ticks. Phone + OTP and folder sync use
+                              at least 15000ms automatically.
+                            </p>
                           </div>
 
                           <div className="space-y-1.5">
@@ -2101,7 +2126,11 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                           disabled={savingSettings}
                           className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-indigo-500 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center gap-2 active:scale-[0.98]"
                         >
-                          <Save className="w-4 h-4" />
+                          {savingSettings ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <Save className="w-4 h-4" />
+                          )}
                           {savingSettings ? 'Saving Settings...' : 'Save Settings'}
                         </button>
                       </form>

@@ -106,6 +106,39 @@ export interface TargetGroup {
   created_at: string;
 }
 
+export interface LiveTelegramGroup {
+  id: string;
+  title: string;
+  username: string;
+  member_count: number;
+  is_channel?: boolean;
+}
+
+export interface TelegramChatFolder {
+  id: string;
+  title: string;
+  group_ids: string[];
+  groups: LiveTelegramGroup[];
+}
+
+export interface GroupFolder {
+  id: string;
+  user_id: string;
+  account_id: string;
+  name: string;
+  source_type: 'telegram' | 'custom';
+  groups: LiveTelegramGroup[];
+  created_at: string;
+}
+
+export interface LiveFolderSyncResult {
+  ok: boolean;
+  previewMode?: boolean;
+  groups: LiveTelegramGroup[];
+  folders: TelegramChatFolder[];
+  message?: string;
+}
+
 export interface AutopostTask {
   id: string;
   user_id: string;

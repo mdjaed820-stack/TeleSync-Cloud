@@ -144,6 +144,9 @@ export function parseActiveDaysJson(raw?: string | null): WeekdayKey[] {
 }
 
 const DEFAULT_BRIDGE_URL = 'https://bridge-five-blue.vercel.app';
+export const DEFAULT_BRIDGE_DISPATCH_TIMEOUT_MS = 3000;
+export const DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS = 15000;
+export const MAX_BRIDGE_TIMEOUT_MS = 15000;
 
 /**
  * Resolves the internal MTProto bridge strictly from backend Worker env vars.
@@ -156,9 +159,34 @@ export async function resolveBridgeConnection(
     .trim()
     .replace(/\/+$/, '');
   const secret = (env.BRIDGE_SECRET || env.MTPROTO_BRIDGE_SECRET || '').trim();
-  const timeoutMs = Math.max(500, Math.min(3000, Number(env.MTPROTO_BRIDGE_TIMEOUT_MS) || 3000));
+  const timeoutMs = Math.max(
+    500,
+    Math.min(MAX_BRIDGE_TIMEOUT_MS, Number(env.MTPROTO_BRIDGE_TIMEOUT_MS) || DEFAULT_BRIDGE_DISPATCH_TIMEOUT_MS)
+  );
 
   return { baseUrl, secret, timeoutMs };
+}
+
+/**
+ * Reads optional admin-configured bridge timeout from D1 settings (clamped 500..15000ms),
+ * falling back to the provided default.
+ */
+export async function resolveConfiguredBridgeTimeoutMs(
+  env: WorkerBindings,
+  fallbackMs: number = DEFAULT_BRIDGE_DISPATCH_TIMEOUT_MS
+): Promise<number> {
+  try {
+    const row = await env.DB.prepare('SELECT value FROM settings WHERE key = ?')
+      .bind('mtproto_bridge_timeout_ms')
+      .first<{ value: string }>();
+    const parsed = Number(row?.value);
+    if (Number.isFinite(parsed) && parsed >= 500) {
+      return Math.max(500, Math.min(MAX_BRIDGE_TIMEOUT_MS, Math.round(parsed)));
+    }
+  } catch {
+    // Fall back safely if settings table read fails
+  }
+  return Math.max(500, Math.min(MAX_BRIDGE_TIMEOUT_MS, Math.round(fallbackMs)));
 }
 
 /**
@@ -451,7 +479,7 @@ async function callMtprotoBridge(
   }
 
   const controller = new AbortController();
-  const clampedTimeout = Math.max(500, Math.min(3000, conn.timeoutMs));
+  const clampedTimeout = await resolveConfiguredBridgeTimeoutMs(env, conn.timeoutMs);
   const timer = setTimeout(() => controller.abort(), clampedTimeout);
 
   try {

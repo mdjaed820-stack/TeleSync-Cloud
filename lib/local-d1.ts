@@ -14,6 +14,7 @@ interface StoreTables {
   settings: Row[];
   schedules: Row[];
   system_logs: Row[];
+  group_folders: Row[];
 }
 
 function createInitialStore(): StoreTables {
@@ -102,6 +103,7 @@ function createInitialStore(): StoreTables {
     ],
     schedules: [],
     system_logs: [],
+    group_folders: [],
   };
 }
 
@@ -119,6 +121,9 @@ function getStore(): StoreTables {
     }
     if (!Array.isArray(globalForD1.__telesyncLocalD1Store.system_logs)) {
       globalForD1.__telesyncLocalD1Store.system_logs = [];
+    }
+    if (!Array.isArray(globalForD1.__telesyncLocalD1Store.group_folders)) {
+      globalForD1.__telesyncLocalD1Store.group_folders = [];
     }
   }
   return globalForD1.__telesyncLocalD1Store;
@@ -1074,6 +1079,51 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
   if (sql === 'DELETE FROM schedules WHERE task_id = ?') {
     const [task_id] = params;
     store.schedules = store.schedules.filter((s) => s.task_id !== task_id);
+    return [];
+  }
+
+  // --- GROUP FOLDERS ---
+  if (sql === 'SELECT * FROM group_folders WHERE user_id = ? ORDER BY created_at DESC') {
+    return sortByDesc(
+      store.group_folders.filter((f) => f.user_id === params[0]),
+      'created_at'
+    );
+  }
+  if (
+    sql ===
+    'SELECT * FROM group_folders WHERE user_id = ? AND account_id = ? ORDER BY created_at DESC'
+  ) {
+    return sortByDesc(
+      store.group_folders.filter((f) => f.user_id === params[0] && f.account_id === params[1]),
+      'created_at'
+    );
+  }
+  if (sql === 'SELECT * FROM group_folders WHERE id = ? AND user_id = ?') {
+    const found = store.group_folders.find((f) => f.id === params[0] && f.user_id === params[1]);
+    return found ? [found] : [];
+  }
+  if (
+    sql.startsWith(
+      'INSERT INTO group_folders (id, user_id, account_id, name, source_type, group_ids_json, created_at)'
+    )
+  ) {
+    const [id, user_id, account_id, name, source_type, group_ids_json, created_at] = params;
+    store.group_folders.push({
+      id,
+      user_id,
+      account_id,
+      name,
+      source_type,
+      group_ids_json,
+      created_at,
+    });
+    return [];
+  }
+  if (sql === 'DELETE FROM group_folders WHERE id = ? AND user_id = ?') {
+    const [id, user_id] = params;
+    store.group_folders = store.group_folders.filter(
+      (f) => !(f.id === id && f.user_id === user_id)
+    );
     return [];
   }
 

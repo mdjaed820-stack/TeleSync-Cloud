@@ -6,9 +6,10 @@ from typing import Optional
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
-from telethon import TelegramClient
+from telethon import TelegramClient, utils
 from telethon.errors import FloodWaitError, SessionPasswordNeededError
 from telethon.sessions import StringSession
+from telethon.tl.functions.messages import GetDialogFiltersRequest
 
 TG_API_ID = int(os.environ.get("TG_API_ID", "0"))
 TG_API_HASH = os.environ.get("TG_API_HASH", "")
@@ -57,6 +58,10 @@ class DispatchRequest(BaseModel):
     text: str = ""
     media_type: str = "none"
     media_url: str = ""
+
+
+class SyncFoldersRequest(BaseModel):
+    session_string: str
 
 
 @app.get("/health")
@@ -231,5 +236,133 @@ async def dispatch_post(
         )
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
+    finally:
+        await client.disconnect()
+
+
+def _extract_filter_title(raw_title) -> str:
+    if raw_title is None:
+        return ""
+    if hasattr(raw_title, "text"):
+        return str(raw_title.text or "").strip()
+    return str(raw_title).strip()
+
+
+def _safe_peer_id(peer) -> Optional[str]:
+    try:
+        return str(utils.get_peer_id(peer))
+    except Exception:
+        return None
+
+
+@app.post("/groups/sync")
+@app.post("/folders/sync")
+async def sync_groups_and_folders(
+    payload: SyncFoldersRequest,
+    x_bridge_secret: Optional[str] = Header(default=None),
+):
+    verify_bridge_secret(x_bridge_secret)
+    require_telegram_app_creds()
+
+    session_str = (payload.session_string or "").strip()
+    if not session_str:
+        raise HTTPException(status_code=400, detail="Missing Telegram session string.")
+
+    client = TelegramClient(StringSession(session_str), TG_API_ID, TG_API_HASH)
+    await client.connect()
+    try:
+        dialogs = await client.get_dialogs(limit=250)
+        groups_list: list[dict] = []
+        groups_by_id: dict[str, dict] = {}
+
+        for dialog in dialogs:
+            if not (dialog.is_group or dialog.is_channel):
+                continue
+            entity = dialog.entity
+            gid = str(dialog.id)
+            username_raw = getattr(entity, "username", None)
+            member_count = int(getattr(entity, "participants_count", 0) or 0)
+            entry = {
+                "id": gid,
+                "title": str(dialog.title or dialog.name or gid).strip(),
+                "username": f"@{username_raw}" if username_raw else "",
+                "member_count": max(0, member_count),
+                "is_channel": bool(dialog.is_channel and not dialog.is_group),
+            }
+            groups_list.append(entry)
+            groups_by_id[gid] = entry
+
+        folders_list: list[dict] = []
+        try:
+            raw_result = await client(GetDialogFiltersRequest())
+            raw_filters = getattr(raw_result, "filters", raw_result)
+            if isinstance(raw_filters, list):
+                for flt in raw_filters:
+                    flt_id = getattr(flt, "id", None)
+                    title = _extract_filter_title(getattr(flt, "title", None))
+                    if flt_id is None or not title:
+                        continue
+
+                    excluded_ids: set[str] = set()
+                    for peer in getattr(flt, "exclude_peers", None) or []:
+                        pid = _safe_peer_id(peer)
+                        if pid:
+                            excluded_ids.add(pid)
+
+                    matched_ids: list[str] = []
+                    seen_ids: set[str] = set()
+
+                    for peer in list(getattr(flt, "pinned_peers", None) or []) + list(
+                        getattr(flt, "include_peers", None) or []
+                    ):
+                        pid = _safe_peer_id(peer)
+                        if pid and pid in groups_by_id and pid not in seen_ids and pid not in excluded_ids:
+                            seen_ids.add(pid)
+                            matched_ids.append(pid)
+
+                    include_groups = bool(getattr(flt, "groups", False))
+                    include_broadcasts = bool(getattr(flt, "broadcasts", False))
+                    if include_groups or include_broadcasts:
+                        for gid, grp in groups_by_id.items():
+                            if gid in seen_ids or gid in excluded_ids:
+                                continue
+                            if (include_groups and not grp["is_channel"]) or (
+                                include_broadcasts and grp["is_channel"]
+                            ):
+                                seen_ids.add(gid)
+                                matched_ids.append(gid)
+
+                    folders_list.append(
+                        {
+                            "id": str(flt_id),
+                            "title": title,
+                            "group_ids": matched_ids,
+                            "groups": [groups_by_id[gid] for gid in matched_ids if gid in groups_by_id],
+                        }
+                    )
+        except Exception:
+            # Return live groups even if dialog filters cannot be retrieved on this Telegram client version
+            pass
+
+        return {
+            "ok": True,
+            "groups": groups_list,
+            "folders": folders_list,
+        }
+    except FloodWaitError as e:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "ok": False,
+                "error_code": "FLOOD_WAIT",
+                "retry_after": e.seconds,
+                "detail": f"Telegram rate limit active. Retry after {e.seconds}s.",
+            },
+        )
+    except Exception as exc:
+        raise HTTPException(
+            status_code=500,
+            detail=f"Unable to sync live Telegram groups and folders: {str(exc)}",
+        )
     finally:
         await client.disconnect()

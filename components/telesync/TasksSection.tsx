@@ -1,14 +1,18 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Bookmark,
   Clock,
   Edit3,
+  FolderPlus,
+  Folders,
+  Loader2,
   Pause,
   Play,
   Plus,
+  RefreshCw,
   Repeat,
   RotateCcw,
   Send,
@@ -28,12 +32,16 @@ import {
 import type {
   AutopostTask,
   DispatchMode,
+  GroupFolder,
+  LiveFolderSyncResult,
+  LiveTelegramGroup,
   MediaType,
   PostButton,
   PostTemplate,
   ScheduleType,
   SourceType,
   TargetGroup,
+  TelegramChatFolder,
   TgAccountPublic,
   UserProfile,
   WeekdayKey,
@@ -121,12 +129,58 @@ export default function TasksSection({
   const [submitting, setSubmitting] = useState(false);
   const [runningId, setRunningId] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [retryingGroupId, setRetryingGroupId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+    retryAction?: () => void;
+  } | null>(null);
+
+  // Saved & Live Chat Folders state
+  const [savedFolders, setSavedFolders] = useState<GroupFolder[]>([]);
+  const [loadingFolders, setLoadingFolders] = useState(false);
+  const [syncingLive, setSyncingLive] = useState(false);
+  const [liveGroups, setLiveGroups] = useState<LiveTelegramGroup[]>([]);
+  const [liveFolders, setLiveFolders] = useState<TelegramChatFolder[]>([]);
+  const [showLivePanel, setShowLivePanel] = useState(false);
+  const [selectedLiveIds, setSelectedLiveIds] = useState<string[]>([]);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [savingFolder, setSavingFolder] = useState(false);
+  const [importingFolderId, setImportingFolderId] = useState<string | null>(null);
+  const [folderFeedback, setFolderFeedback] = useState<{
+    type: 'ok' | 'err';
+    text: string;
+    retryAction?: () => void;
+  } | null>(null);
 
   const selectedAccountId = accountId || accounts[0]?.id || '';
+  const selectedAccountObj = accounts.find((a) => a.id === selectedAccountId) || null;
   const minAllowedInterval = user.role === 'admin' ? 5 : user.plan?.min_interval_minutes ?? 15;
   const maxGroups = user.plan?.max_groups_per_task ?? 5;
+
+  const loadFolders = useCallback(async () => {
+    setLoadingFolders(true);
+    try {
+      const res = await apiRequest<{ folders: GroupFolder[] }>('/api/folders', token);
+      setSavedFolders(res.folders || []);
+    } catch {
+      // Non-blocking
+    } finally {
+      setLoadingFolders(false);
+    }
+  }, [token]);
+
+  useEffect(() => {
+    if (!openCreateModal) return;
+    let active = true;
+    Promise.resolve().then(() => {
+      if (active) void loadFolders();
+    });
+    return () => {
+      active = false;
+    };
+  }, [openCreateModal, loadFolders]);
 
   useEffect(() => {
     if (!prefillTemplate || !openCreateModal) return;
@@ -245,6 +299,127 @@ export default function TasksSection({
     setGroups((prev) => [...prev, { chatId: cleanId, title: cleanTitle }]);
     setGroupChatId('');
     setGroupTitle('');
+  }
+
+  function applyGroupsIntoTask(incoming: LiveTelegramGroup[], sourceLabel: string) {
+    const existingIds = new Set(groups.map((g) => g.chatId));
+    const merged = [...groups];
+    let added = 0;
+    let capped = false;
+    for (const item of incoming) {
+      if (existingIds.has(item.id)) continue;
+      if (merged.length >= maxGroups) {
+        capped = true;
+        break;
+      }
+      existingIds.add(item.id);
+      merged.push({ chatId: item.id, title: item.title });
+      added += 1;
+    }
+    setGroups(merged);
+    setFolderFeedback({
+      type: capped ? 'err' : 'ok',
+      text: capped
+        ? `Added ${added} group(s) from "${sourceLabel}" (plan cap of ${maxGroups} reached).`
+        : added > 0
+          ? `Loaded ${added} group(s) from "${sourceLabel}".`
+          : `All groups from "${sourceLabel}" are already in this task.`,
+    });
+  }
+
+  async function handleSyncLiveInDrawer() {
+    if (!selectedAccountId || syncingLive) return;
+    setSyncingLive(true);
+    setShowLivePanel(true);
+    setFolderFeedback(null);
+    try {
+      const res = await apiRequest<LiveFolderSyncResult>(
+        `/api/accounts/${selectedAccountId}/sync-folders`,
+        token,
+        { method: 'POST' }
+      );
+      setLiveGroups(res.groups || []);
+      setLiveFolders(res.folders || []);
+      setSelectedLiveIds([]);
+      setFolderFeedback({
+        type: 'ok',
+        text:
+          res.message ||
+          `Synced ${res.groups?.length || 0} live group(s) and ${res.folders?.length || 0} folder(s).`,
+      });
+    } catch (err) {
+      setFolderFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to sync live groups and folders.',
+        retryAction: () => void handleSyncLiveInDrawer(),
+      });
+    } finally {
+      setSyncingLive(false);
+    }
+  }
+
+  async function handleImportLiveFolderInDrawer(folder: TelegramChatFolder) {
+    if (!selectedAccountId || importingFolderId || folder.groups.length === 0) return;
+    setImportingFolderId(folder.id);
+    setFolderFeedback(null);
+    try {
+      const res = await apiRequest<{ folder: GroupFolder }>('/api/folders', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: selectedAccountId,
+          name: folder.title,
+          sourceType: 'telegram',
+          groups: folder.groups,
+        }),
+      });
+      setSavedFolders((prev) => [res.folder, ...prev]);
+      applyGroupsIntoTask(folder.groups, folder.title);
+    } catch (err) {
+      setFolderFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to import folder.',
+        retryAction: () => void handleImportLiveFolderInDrawer(folder),
+      });
+    } finally {
+      setImportingFolderId(null);
+    }
+  }
+
+  async function handleSaveCustomFolderInDrawer() {
+    if (!selectedAccountId || savingFolder) return;
+    const cleanName = newFolderName.trim();
+    const chosen = liveGroups.filter((g) => selectedLiveIds.includes(g.id));
+    if (!cleanName || chosen.length === 0) {
+      setFolderFeedback({
+        type: 'err',
+        text: 'Enter a folder name and select at least one live group.',
+      });
+      return;
+    }
+    setSavingFolder(true);
+    setFolderFeedback(null);
+    try {
+      const res = await apiRequest<{ folder: GroupFolder }>('/api/folders', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          accountId: selectedAccountId,
+          name: cleanName,
+          sourceType: 'custom',
+          groups: chosen,
+        }),
+      });
+      setSavedFolders((prev) => [res.folder, ...prev]);
+      setNewFolderName('');
+      setSelectedLiveIds([]);
+      applyGroupsIntoTask(chosen, cleanName);
+    } catch (err) {
+      setFolderFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to save custom folder.',
+      });
+    } finally {
+      setSavingFolder(false);
+    }
   }
 
   function handleAddButton() {
@@ -412,6 +587,8 @@ export default function TasksSection({
   }
 
   async function handleDelete(task: AutopostTask) {
+    if (deletingId) return;
+    setDeletingId(task.id);
     setFeedback(null);
     try {
       await apiRequest(`/api/tasks/${task.id}`, token, { method: 'DELETE' });
@@ -422,6 +599,8 @@ export default function TasksSection({
         type: 'err',
         text: err instanceof Error ? err.message : 'Unable to delete task.',
       });
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -453,13 +632,23 @@ export default function TasksSection({
       {feedback && (
         <div
           role="status"
-          className={`p-3.5 rounded-xl border text-xs font-medium ${
+          className={`p-3.5 rounded-xl border text-xs font-medium flex flex-wrap items-center justify-between gap-2 ${
             feedback.type === 'ok'
               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
               : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
           }`}
         >
-          {feedback.text}
+          <span>{feedback.text}</span>
+          {feedback.type === 'err' && feedback.retryAction && (
+            <button
+              type="button"
+              onClick={feedback.retryAction}
+              className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/15 border border-white/15 text-[11px] font-semibold text-white inline-flex items-center gap-1 shrink-0"
+            >
+              <RotateCcw className="w-3 h-3" />
+              Retry
+            </button>
+          )}
         </div>
       )}
 
@@ -587,7 +776,11 @@ export default function TasksSection({
                         aria-label={`Run ${task.name} now`}
                         className="px-3.5 py-2 min-h-[40px] rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 active:scale-[0.98] text-white text-xs font-semibold flex items-center gap-1.5 transition-transform whitespace-nowrap"
                       >
-                        <Send className="w-3.5 h-3.5" />
+                        {runningId === task.id ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Send className="w-3.5 h-3.5" />
+                        )}
                         {runningId === task.id ? 'Sending...' : 'Run Now'}
                       </button>
                       <button
@@ -604,9 +797,14 @@ export default function TasksSection({
                         onClick={() => handleToggle(task)}
                         disabled={togglingId === task.id}
                         aria-label={`${task.status === 'active' ? 'Pause' : 'Resume'} ${task.name}`}
-                        className="px-3 py-2 min-h-[40px] rounded-xl border border-white/10 bg-[#0b0c12] hover:bg-white/5 active:scale-[0.98] text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
+                        className="px-3 py-2 min-h-[40px] rounded-xl border border-white/10 bg-[#0b0c12] hover:bg-white/5 disabled:opacity-60 active:scale-[0.98] text-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap"
                       >
-                        {task.status === 'active' ? (
+                        {togglingId === task.id ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            Updating...
+                          </>
+                        ) : task.status === 'active' ? (
                           <>
                             <Pause className="w-3.5 h-3.5" />
                             Pause
@@ -620,11 +818,16 @@ export default function TasksSection({
                       </button>
                       <button
                         type="button"
+                        disabled={deletingId === task.id}
                         onClick={() => handleDelete(task)}
                         aria-label={`Delete ${task.name}`}
-                        className="p-2 min-h-[40px] min-w-[40px] rounded-xl border border-white/10 bg-[#0b0c12] hover:border-rose-500/40 hover:bg-rose-500/10 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition-colors active:scale-[0.98]"
+                        className="p-2 min-h-[40px] min-w-[40px] rounded-xl border border-white/10 bg-[#0b0c12] hover:border-rose-500/40 hover:bg-rose-500/10 disabled:opacity-50 text-zinc-400 hover:text-rose-300 flex items-center justify-center transition-colors active:scale-[0.98]"
                       >
-                        <Trash2 className="w-4 h-4" />
+                        {deletingId === task.id ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Trash2 className="w-4 h-4" />
+                        )}
                       </button>
                     </div>
                   </div>
@@ -1220,11 +1423,190 @@ export default function TasksSection({
                     </div>
                   </div>
 
-                  {/* Target Destination Groups */}
-                  <div className="space-y-2">
-                    <span className="block text-xs font-semibold text-zinc-300">
-                      Destination Groups ({groups.length} / {maxGroups})
-                    </span>
+                  {/* Target Destination Groups & 1-Click Folders */}
+                  <div className="space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <span className="block text-xs font-semibold text-zinc-300">
+                        Destination Groups ({groups.length} / {maxGroups})
+                      </span>
+                      {selectedAccountObj?.account_type === 'mtproto' && (
+                        <button
+                          type="button"
+                          disabled={syncingLive}
+                          onClick={() => void handleSyncLiveInDrawer()}
+                          className="h-8 px-3 rounded-lg border border-indigo-400/30 bg-indigo-500/15 hover:bg-indigo-500/25 disabled:opacity-60 text-[11px] font-semibold text-indigo-100 inline-flex items-center gap-1.5 whitespace-nowrap self-start sm:self-auto"
+                        >
+                          {syncingLive ? (
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                          ) : (
+                            <RefreshCw className="w-3 h-3" />
+                          )}
+                          {syncingLive
+                            ? 'Syncing live folders...'
+                            : 'Load Live Groups & Chat Folders'}
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Saved Folders 1-Click Selector */}
+                    {loadingFolders && savedFolders.length === 0 ? (
+                      <div className="h-12 rounded-xl bg-white/[0.03] border border-white/10 animate-pulse" />
+                    ) : (
+                      savedFolders.length > 0 && (
+                        <div className="p-3 rounded-xl bg-[#0b0c12] border border-indigo-400/20 space-y-2">
+                          <span className="flex items-center gap-1.5 text-[11px] font-semibold text-indigo-200">
+                            <Folders className="w-3.5 h-3.5 text-indigo-300" />
+                            Saved Folders (1-Click Populate)
+                          </span>
+                          <div className="flex flex-wrap gap-1.5">
+                            {savedFolders.map((fld) => (
+                              <button
+                                key={fld.id}
+                                type="button"
+                                onClick={() => applyGroupsIntoTask(fld.groups, fld.name)}
+                                className="px-2.5 py-1.5 rounded-lg bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-400/25 text-[11px] font-semibold text-indigo-100 inline-flex items-center gap-1.5 transition-colors"
+                              >
+                                <span>{fld.name}</span>
+                                <span className="font-mono text-[10px] text-indigo-300">
+                                  ({fld.groups.length})
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )
+                    )}
+
+                    {folderFeedback && (
+                      <div
+                        role="status"
+                        className={`p-2.5 rounded-xl border text-[11px] font-medium flex flex-wrap items-center justify-between gap-2 ${
+                          folderFeedback.type === 'ok'
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                            : 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                        }`}
+                      >
+                        <span>{folderFeedback.text}</span>
+                        {folderFeedback.type === 'err' && folderFeedback.retryAction && (
+                          <button
+                            type="button"
+                            onClick={folderFeedback.retryAction}
+                            className="px-2 py-0.5 rounded-md bg-white/10 hover:bg-white/15 border border-white/15 text-[10px] font-semibold text-white inline-flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-2.5 h-2.5" />
+                            Retry
+                          </button>
+                        )}
+                      </div>
+                    )}
+
+                    {/* Inline Live Sync Drawer Panel */}
+                    {showLivePanel && (
+                      <div className="p-3.5 rounded-xl bg-[#0b0c12] border border-white/10 space-y-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-semibold text-zinc-200">
+                            Synced Telegram Folders &amp; Live Groups
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => setShowLivePanel(false)}
+                            className="text-[11px] text-zinc-400 hover:text-white"
+                          >
+                            Hide
+                          </button>
+                        </div>
+
+                        {syncingLive ? (
+                          <div className="space-y-2" aria-busy="true">
+                            <div className="h-9 rounded-lg bg-white/[0.04] animate-pulse" />
+                            <div className="h-9 rounded-lg bg-white/[0.04] animate-pulse" />
+                          </div>
+                        ) : (
+                          <>
+                            {liveFolders.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5">
+                                {liveFolders.map((lf) => (
+                                  <button
+                                    key={lf.id}
+                                    type="button"
+                                    disabled={importingFolderId === lf.id}
+                                    onClick={() => void handleImportLiveFolderInDrawer(lf)}
+                                    className="px-2.5 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/30 disabled:opacity-50 text-[11px] font-semibold text-indigo-100 inline-flex items-center gap-1.5"
+                                  >
+                                    {importingFolderId === lf.id ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <FolderPlus className="w-3 h-3" />
+                                    )}
+                                    Import {lf.title} ({lf.groups.length})
+                                  </button>
+                                ))}
+                              </div>
+                            )}
+
+                            {liveGroups.length > 0 && (
+                              <div className="space-y-2">
+                                <div className="max-h-40 overflow-y-auto space-y-1 pr-1">
+                                  {liveGroups.map((lg) => {
+                                    const checked = selectedLiveIds.includes(lg.id);
+                                    return (
+                                      <label
+                                        key={lg.id}
+                                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#0f111a] border border-white/10 text-[11px] cursor-pointer"
+                                      >
+                                        <span className="flex items-center gap-2 min-w-0">
+                                          <input
+                                            type="checkbox"
+                                            checked={checked}
+                                            onChange={() =>
+                                              setSelectedLiveIds((prev) =>
+                                                prev.includes(lg.id)
+                                                  ? prev.filter((x) => x !== lg.id)
+                                                  : [...prev, lg.id]
+                                              )
+                                            }
+                                            className="h-3.5 w-3.5 accent-indigo-500 shrink-0"
+                                          />
+                                          <span className="text-zinc-100 truncate">{lg.title}</span>
+                                        </span>
+                                        <span className="font-mono text-zinc-500 shrink-0">
+                                          {lg.member_count > 0
+                                            ? `${lg.member_count.toLocaleString()}`
+                                            : lg.username || lg.id}
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
+                                </div>
+                                <div className="flex flex-col sm:flex-row gap-2">
+                                  <input
+                                    type="text"
+                                    value={newFolderName}
+                                    onChange={(e) => setNewFolderName(e.target.value)}
+                                    placeholder="New custom folder name"
+                                    className="flex-1 h-9 px-3 text-[11px] bg-[#0f111a] border border-white/10 rounded-lg text-white placeholder:text-zinc-500"
+                                  />
+                                  <button
+                                    type="button"
+                                    disabled={savingFolder || selectedLiveIds.length === 0}
+                                    onClick={() => void handleSaveCustomFolderInDrawer()}
+                                    className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-[11px] font-semibold inline-flex items-center justify-center gap-1 whitespace-nowrap"
+                                  >
+                                    {savingFolder ? (
+                                      <Loader2 className="w-3 h-3 animate-spin" />
+                                    ) : (
+                                      <FolderPlus className="w-3 h-3" />
+                                    )}
+                                    {savingFolder ? 'Saving folder...' : 'Save & Add Selected'}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
                       <input
                         type="text"
@@ -1364,13 +1746,16 @@ export default function TasksSection({
                     <button
                       type="submit"
                       disabled={submitting || accounts.length === 0}
-                      className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 active:scale-[0.98] text-white text-xs font-semibold transition-transform"
+                      className="h-11 px-5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 disabled:cursor-not-allowed active:scale-[0.98] text-white text-xs font-semibold inline-flex items-center justify-center gap-2 transition-transform"
                     >
-                      {submitting
-                        ? 'Saving...'
-                        : editingTaskId
-                          ? 'Save Changes'
-                          : 'Activate Auto-Post'}
+                      {submitting && <Loader2 className="w-4 h-4 animate-spin" />}
+                      <span>
+                        {submitting
+                          ? 'Saving Task...'
+                          : editingTaskId
+                            ? 'Save Changes'
+                            : 'Activate Auto-Post'}
+                      </span>
                     </button>
                   </div>
                 </div>

@@ -32,7 +32,9 @@ import {
 } from '../lib/spintax';
 import type {
   AutopostTask,
+  GroupFolder,
   HonoAppEnv,
+  LiveTelegramGroup,
   MediaType,
   PaymentOrder,
   Plan,
@@ -43,16 +45,20 @@ import type {
   SiteBranding,
   SystemLog,
   TargetGroup,
+  TelegramChatFolder,
   TemplateCategory,
   TgAccountPublic,
   UserProfile,
 } from '../lib/types';
 import {
+  DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS,
+  MAX_BRIDGE_TIMEOUT_MS,
   checkBridgeHealthPublic,
   dispatchSingleTask,
   parseActiveDaysJson,
   parseButtonsJson,
   resolveBridgeConnection,
+  resolveConfiguredBridgeTimeoutMs,
   runScheduledCronDispatch,
 } from './dispatcher';
 
@@ -118,6 +124,21 @@ const targetGroupInputSchema = z.object({
   title: z.string().trim().min(1).max(120),
 });
 
+const folderGroupInputSchema = z.object({
+  id: z.string().trim().min(1).max(100),
+  title: z.string().trim().min(1).max(160),
+  username: z.string().trim().max(100).optional().default(''),
+  member_count: z.number().int().min(0).max(50_000_000).optional().default(0),
+  is_channel: z.boolean().optional(),
+});
+
+const createFolderSchema = z.object({
+  accountId: z.string().trim().min(2).max(80),
+  name: z.string().trim().min(1).max(80),
+  sourceType: z.enum(['telegram', 'custom']).default('custom'),
+  groups: z.array(folderGroupInputSchema).min(1).max(500),
+});
+
 const weekdayEnum = z.enum(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
 
 const createTaskSchema = z.object({
@@ -180,7 +201,14 @@ const adminSettingsSchema = z.object({
   google_login_enabled: z.enum(['0', '1']).optional(),
   google_client_id: z.string().trim().max(240).optional(),
   google_client_secret: z.string().max(256).optional(),
-  mtproto_bridge_timeout_ms: z.string().regex(/^\d{3,4}$/).default('3000'),
+  mtproto_bridge_timeout_ms: z
+    .string()
+    .regex(/^\d{3,5}$/)
+    .refine((val) => {
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 500 && n <= MAX_BRIDGE_TIMEOUT_MS;
+    }, 'Timeout must be between 500 and 15000 ms.')
+    .default('3000'),
   payment_gateway_url: z.string().max(300).default(''),
   default_flood_wait_pause: z.enum(['0', '1']).default('1'),
   max_cron_batch_size: z.string().regex(/^\d{1,2}$/).default('25'),
@@ -1408,8 +1436,12 @@ export function createHonoApp() {
       return c.json({ error: 'Personal account verification service is temporarily unavailable.' }, 503);
     }
 
+    const interactiveTimeoutMs = Math.max(
+      DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS,
+      await resolveConfiguredBridgeTimeoutMs(c.env, DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS)
+    );
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.min(3000, conn.timeoutMs));
+    const timer = setTimeout(() => controller.abort(), interactiveTimeoutMs);
     try {
       const headers: Record<string, string> = { 'Content-Type': 'application/json' };
       if (conn.secret) headers['X-Bridge-Secret'] = conn.secret;
@@ -1530,8 +1562,12 @@ export function createHonoApp() {
         return c.json({ error: 'Personal account verification service is not configured.' }, 503);
       }
 
+      const interactiveTimeoutMs = Math.max(
+        DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS,
+        await resolveConfiguredBridgeTimeoutMs(c.env, DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS)
+      );
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), Math.min(3000, conn.timeoutMs));
+      const timer = setTimeout(() => controller.abort(), interactiveTimeoutMs);
       try {
         const headers: Record<string, string> = { 'Content-Type': 'application/json' };
         if (conn.secret) headers['X-Bridge-Secret'] = conn.secret;
@@ -1715,7 +1751,10 @@ export function createHonoApp() {
           message = 'Personal account connection check is temporarily unavailable.';
         } else {
           const controller = new AbortController();
-          const timer = setTimeout(() => controller.abort(), Math.min(3000, conn.timeoutMs));
+          const timer = setTimeout(
+            () => controller.abort(),
+            Math.max(5000, Math.min(MAX_BRIDGE_TIMEOUT_MS, conn.timeoutMs))
+          );
           try {
             const headers: Record<string, string> = {};
             if (conn.secret) headers['X-Bridge-Secret'] = conn.secret;
@@ -1753,6 +1792,340 @@ export function createHonoApp() {
 
     const id = c.req.param('id');
     await c.env.DB.prepare('DELETE FROM tg_accounts WHERE id = ? AND user_id = ?')
+      .bind(id, auth.id)
+      .run();
+
+    return c.json({ ok: true });
+  });
+
+  function parseFolderGroupsJson(raw: unknown): LiveTelegramGroup[] {
+    if (typeof raw !== 'string' || !raw.trim()) return [];
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      const out: LiveTelegramGroup[] = [];
+      for (const item of parsed) {
+        if (!item || typeof item !== 'object') continue;
+        const rec = item as Record<string, unknown>;
+        const id = String(rec.id ?? rec.chatId ?? '').trim();
+        if (!id) continue;
+        out.push({
+          id,
+          title: String(rec.title ?? id).trim() || id,
+          username: String(rec.username ?? '').trim(),
+          member_count: Math.max(0, Number(rec.member_count ?? 0) || 0),
+          is_channel: Boolean(rec.is_channel),
+        });
+      }
+      return out;
+    } catch {
+      return [];
+    }
+  }
+
+  app.post('/api/accounts/:id/sync-folders', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const id = c.req.param('id');
+    const account = await c.env.DB.prepare('SELECT * FROM tg_accounts WHERE id = ? AND user_id = ?')
+      .bind(id, auth.id)
+      .first<Record<string, unknown>>();
+
+    if (!account) {
+      return c.json({ error: 'Account slot not found.' }, 404);
+    }
+
+    if (account.account_type !== 'mtproto') {
+      return c.json(
+        {
+          error:
+            'Live Chat Folder sync requires a connected Personal Account (Phone + OTP). Bot slots can target groups added manually or from saved folders.',
+        },
+        400
+      );
+    }
+
+    const sessionEnc = String(account.session_string_enc || '').trim();
+    if (!sessionEnc) {
+      return c.json(
+        { error: 'Account session is missing. Please reconnect this Phone + OTP account.' },
+        400
+      );
+    }
+
+    let sessionString = '';
+    try {
+      sessionString = await decryptSecret(sessionEnc, c.env.ENCRYPTION_KEY);
+    } catch {
+      return c.json({ error: 'Unable to read stored account session securely.' }, 500);
+    }
+
+    const conn = await resolveBridgeConnection(c.env);
+    if (!conn.baseUrl || sessionString.startsWith('preview_session_')) {
+      const sampleGroups: LiveTelegramGroup[] = [
+        {
+          id: '-1002145982011',
+          title: 'Bangladesh Crypto & Deals',
+          username: '@bd_crypto_deals',
+          member_count: 14280,
+          is_channel: false,
+        },
+        {
+          id: '-1001928374650',
+          title: 'Community Deals Group',
+          username: '@community_deals_hub',
+          member_count: 8420,
+          is_channel: false,
+        },
+        {
+          id: '-1002088123499',
+          title: 'SaaS Founders Network',
+          username: '@saas_founders_tg',
+          member_count: 5190,
+          is_channel: false,
+        },
+        {
+          id: '-1001776234812',
+          title: 'Flash Promo Alerts',
+          username: '@flash_promo_alerts',
+          member_count: 23650,
+          is_channel: true,
+        },
+      ];
+      const sampleFolders: TelegramChatFolder[] = [
+        {
+          id: '10',
+          title: 'Top Promo Groups',
+          group_ids: ['-1002145982011', '-1001928374650'],
+          groups: sampleGroups.slice(0, 2),
+        },
+        {
+          id: '11',
+          title: 'Founders & Alerts',
+          group_ids: ['-1002088123499', '-1001776234812'],
+          groups: sampleGroups.slice(2, 4),
+        },
+      ];
+      return c.json({
+        ok: true,
+        previewMode: true,
+        groups: sampleGroups,
+        folders: sampleFolders,
+        message: 'Loaded preview live groups and chat folders.',
+      });
+    }
+
+    const checked = validateExternalServiceUrl(conn.baseUrl);
+    if (!checked.ok || !checked.normalizedUrl) {
+      return c.json({ error: 'Live sync service is temporarily unavailable.' }, 503);
+    }
+
+    const syncTimeoutMs = Math.max(
+      DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS,
+      await resolveConfiguredBridgeTimeoutMs(c.env, DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS)
+    );
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), syncTimeoutMs);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (conn.secret) headers['X-Bridge-Secret'] = conn.secret;
+
+      const res = await fetch(`${checked.normalizedUrl}/groups/sync`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ session_string: sessionString }),
+        signal: controller.signal,
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        groups?: LiveTelegramGroup[];
+        folders?: TelegramChatFolder[];
+        error_code?: string;
+        retry_after?: number;
+        detail?: string;
+        error?: string;
+      };
+
+      if (res.status === 429 || data.error_code === 'FLOOD_WAIT') {
+        await logToDb(c.env.DB, {
+          level: 'warn',
+          category: 'bridge',
+          userId: auth.id,
+          message: 'Bridge /groups/sync hit FLOOD_WAIT',
+          meta: { accountId: id, retryAfter: data.retry_after ?? null },
+        });
+        return c.json(
+          { error: data.detail || data.error || 'Telegram rate limit active. Please wait and retry.' },
+          429
+        );
+      }
+
+      if (!res.ok || data.ok === false) {
+        await logToDb(c.env.DB, {
+          level: 'error',
+          category: 'bridge',
+          userId: auth.id,
+          message: `Bridge /groups/sync failed (HTTP ${res.status})`,
+          meta: { accountId: id, detail: data.detail || data.error || null },
+        });
+        return c.json(
+          { error: data.detail || data.error || 'Unable to fetch live groups and folders.' },
+          res.status >= 400 && res.status < 600 ? (res.status as 400 | 401 | 500 | 502) : 502
+        );
+      }
+
+      const groups: LiveTelegramGroup[] = Array.isArray(data.groups)
+        ? data.groups
+            .filter((g) => g && g.id)
+            .map((g) => ({
+              id: String(g.id),
+              title: String(g.title || g.id),
+              username: String(g.username || ''),
+              member_count: Math.max(0, Number(g.member_count) || 0),
+              is_channel: Boolean(g.is_channel),
+            }))
+        : [];
+      const folders: TelegramChatFolder[] = Array.isArray(data.folders)
+        ? data.folders
+            .filter((f) => f && f.title)
+            .map((f) => ({
+              id: String(f.id),
+              title: String(f.title),
+              group_ids: Array.isArray(f.group_ids) ? f.group_ids.map(String) : [],
+              groups: Array.isArray(f.groups) ? f.groups : [],
+            }))
+        : [];
+
+      await logToDb(c.env.DB, {
+        level: 'info',
+        category: 'bridge',
+        userId: auth.id,
+        message: 'Synced live Telegram groups and chat folders',
+        meta: { accountId: id, groupCount: groups.length, folderCount: folders.length },
+      });
+
+      return c.json({
+        ok: true,
+        groups,
+        folders,
+        message: `Synced ${groups.length} live group(s) and ${folders.length} Telegram folder(s).`,
+      });
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      await logToDb(c.env.DB, {
+        level: 'error',
+        category: 'bridge',
+        userId: auth.id,
+        message: isTimeout ? 'Bridge /groups/sync timed out' : 'Bridge /groups/sync error',
+        meta: { accountId: id, isTimeout },
+      });
+      return c.json(
+        {
+          error: isTimeout
+            ? 'Syncing live folders took too long. Please retry in a moment.'
+            : 'Unable to reach Telegram live sync service right now.',
+        },
+        504
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // ==================== GROUP FOLDERS (TELEGRAM & CUSTOM) ====================
+
+  app.get('/api/folders', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const accountId = (c.req.query('accountId') || '').trim();
+    const res = accountId
+      ? await c.env.DB.prepare(
+          'SELECT * FROM group_folders WHERE user_id = ? AND account_id = ? ORDER BY created_at DESC'
+        )
+          .bind(auth.id, accountId)
+          .all<Record<string, unknown>>()
+      : await c.env.DB.prepare(
+          'SELECT * FROM group_folders WHERE user_id = ? ORDER BY created_at DESC'
+        )
+          .bind(auth.id)
+          .all<Record<string, unknown>>();
+
+    const folders: GroupFolder[] = (res.results || []).map((row) => ({
+      id: String(row.id),
+      user_id: String(row.user_id),
+      account_id: String(row.account_id),
+      name: String(row.name),
+      source_type: row.source_type === 'telegram' ? 'telegram' : 'custom',
+      groups: parseFolderGroupsJson(row.group_ids_json),
+      created_at: String(row.created_at || ''),
+    }));
+
+    return c.json({ folders });
+  });
+
+  app.post('/api/folders', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = createFolderSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Enter a folder name and select at least one group.' }, 400);
+    }
+
+    const account = await c.env.DB.prepare(
+      'SELECT id FROM tg_accounts WHERE id = ? AND user_id = ?'
+    )
+      .bind(parsed.data.accountId, auth.id)
+      .first<{ id: string }>();
+    if (!account) {
+      return c.json({ error: 'Selected Telegram account slot was not found.' }, 404);
+    }
+
+    // Deduplicate groups by ID
+    const deduped = new Map<string, LiveTelegramGroup>();
+    for (const g of parsed.data.groups) {
+      if (!deduped.has(g.id)) {
+        deduped.set(g.id, {
+          id: g.id,
+          title: g.title,
+          username: g.username || '',
+          member_count: Math.max(0, Number(g.member_count) || 0),
+          is_channel: Boolean(g.is_channel),
+        });
+      }
+    }
+    const groups = Array.from(deduped.values());
+    const id = generateId('fld');
+    const now = new Date().toISOString();
+
+    await c.env.DB.prepare(
+      'INSERT INTO group_folders (id, user_id, account_id, name, source_type, group_ids_json, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+    )
+      .bind(id, auth.id, account.id, parsed.data.name, parsed.data.sourceType, JSON.stringify(groups), now)
+      .run();
+
+    const folder: GroupFolder = {
+      id,
+      user_id: auth.id,
+      account_id: account.id,
+      name: parsed.data.name,
+      source_type: parsed.data.sourceType,
+      groups,
+      created_at: now,
+    };
+    return c.json({ folder }, 201);
+  });
+
+  app.delete('/api/folders/:id', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const id = c.req.param('id');
+    await c.env.DB.prepare('DELETE FROM group_folders WHERE id = ? AND user_id = ?')
       .bind(id, auth.id)
       .run();
 
