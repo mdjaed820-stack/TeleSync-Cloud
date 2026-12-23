@@ -941,7 +941,7 @@ export async function dispatchSingleTask(
         .bind(
           shouldAutoPause ? 0 : 1,
           logCreatedAt,
-          status === 'skipped' ? 'idle' : status,
+          status,
           nextHealth,
           nextConsecutive,
           shouldAutoPause ? 1 : 0,
