@@ -1,4 +1,4 @@
-import TeleSyncShell from '@/components/telesync/TeleSyncShell';
+import { TeleSyncShell } from '@/themes';
 
 export default function HomePage() {
   return <TeleSyncShell />;

@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { ACTIVE_THEME, ThemeLayout } from '@/themes';
 import './globals.css';
 
 export const metadata: Metadata = {
@@ -21,20 +22,20 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="dark">
+    <html
+      lang="en"
+      className={ACTIVE_THEME.htmlClassName}
+      data-theme-version={ACTIVE_THEME.version}
+    >
       <head>
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link
-          rel="stylesheet"
-          href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap"
-        />
+        {ACTIVE_THEME.fontStylesheets.map((href) => (
+          <link key={href} rel="stylesheet" href={href} />
+        ))}
       </head>
-      <body
-        suppressHydrationWarning
-        className="font-sans antialiased bg-[#09090b] text-zinc-100 selection:bg-indigo-500/35 selection:text-white"
-      >
-        {children}
+      <body suppressHydrationWarning className={ACTIVE_THEME.bodyClassName}>
+        <ThemeLayout>{children}</ThemeLayout>
       </body>
     </html>
   );

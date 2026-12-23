@@ -1,4 +1,9 @@
-import { decryptSecret, describeEncryptionSecretSource, generateId } from '../lib/crypto';
+import {
+  MissingEncryptionKeyError,
+  decryptSecret,
+  describeEncryptionSecretSource,
+  generateId,
+} from '../lib/crypto';
 import { logToDb } from '../lib/logger';
 import { computeNextRunAt, runDbBatch, toSqliteUtc } from '../lib/scheduler';
 import {
@@ -800,7 +805,9 @@ export async function dispatchSingleTask(
       reason,
     });
     credentialDecryptError =
-      'Stored credentials for this Telegram account could not be decrypted. Please remove and reconnect this account in the Accounts tab.';
+      err instanceof MissingEncryptionKeyError
+        ? err.message
+        : 'Stored credentials for this Telegram account could not be decrypted. Please remove and reconnect this account in the Accounts tab.';
     lastError = credentialDecryptError;
   }
 

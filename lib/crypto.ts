@@ -3,8 +3,7 @@ import type { AuthSessionPayload } from './types';
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
-// Ephemeral in-memory fallback keys used only when env vars are unset in local preview.
-let ephemeralEncryptionKey: string | null = null;
+// Ephemeral fallback used only for JWT session signing in local preview when SESSION_SECRET is unset.
 let ephemeralSessionSecret: string | null = null;
 
 function toBase64Url(bytes: Uint8Array): string {
@@ -38,24 +37,29 @@ function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
+export class MissingEncryptionKeyError extends Error {
+  readonly code = 'ENCRYPTION_KEY_MISSING';
+
+  constructor(
+    message = 'Server encryption key is not configured. Set SESSION_ENCRYPTION_KEY (or ENCRYPTION_KEY, MASTER_BRIDGE_SECRET, or JWT_SECRET) in Cloudflare Worker secrets.'
+  ) {
+    super(message);
+    this.name = 'MissingEncryptionKeyError';
+  }
+}
+
 export interface EncryptionEnvLike {
   SESSION_ENCRYPTION_KEY?: string;
   ENCRYPTION_KEY?: string;
   MASTER_BRIDGE_SECRET?: string;
-  BRIDGE_SECRET?: string;
-  MTPROTO_BRIDGE_SECRET?: string;
   JWT_SECRET?: string;
-  SESSION_SECRET?: string;
 }
 
 const ENCRYPTION_ENV_ORDER: Array<keyof EncryptionEnvLike> = [
   'SESSION_ENCRYPTION_KEY',
   'ENCRYPTION_KEY',
   'MASTER_BRIDGE_SECRET',
-  'BRIDGE_SECRET',
-  'MTPROTO_BRIDGE_SECRET',
   'JWT_SECRET',
-  'SESSION_SECRET',
 ];
 
 function decodeEncodedBytes(input: string): Uint8Array {
@@ -72,7 +76,7 @@ function decodeEncodedBytes(input: string): Uint8Array {
 
 export function describeEncryptionSecretSource(envOrSecret?: string | EncryptionEnvLike): string {
   if (typeof envOrSecret === 'string') {
-    return envOrSecret.trim() ? 'direct_secret' : 'ephemeral';
+    return envOrSecret.trim() ? 'direct_secret' : 'missing';
   }
   if (envOrSecret && typeof envOrSecret === 'object') {
     for (const key of ENCRYPTION_ENV_ORDER) {
@@ -82,7 +86,7 @@ export function describeEncryptionSecretSource(envOrSecret?: string | Encryption
       }
     }
   }
-  return 'ephemeral';
+  return 'missing';
 }
 
 export function resolveEncryptionSecret(envOrSecret?: string | EncryptionEnvLike): string {
@@ -99,12 +103,7 @@ export function resolveEncryptionSecret(envOrSecret?: string | EncryptionEnvLike
     }
   }
 
-  if (!ephemeralEncryptionKey) {
-    const raw = new Uint8Array(32);
-    crypto.getRandomValues(raw);
-    ephemeralEncryptionKey = toBase64Url(raw);
-  }
-  return ephemeralEncryptionKey;
+  throw new MissingEncryptionKeyError();
 }
 
 export function resolveSessionSecret(envSecret?: string): string {
@@ -119,6 +118,11 @@ export function resolveSessionSecret(envSecret?: string): string {
   return ephemeralSessionSecret;
 }
 
+async function computeKeyVersionTag(secret: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`telesync-kv1:${secret}`));
+  return toHex(new Uint8Array(digest)).slice(0, 8);
+}
+
 async function deriveAesKey(secret: string): Promise<CryptoKey> {
   const hashBuffer = await crypto.subtle.digest('SHA-256', encoder.encode(secret));
   return crypto.subtle.importKey('raw', hashBuffer, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
@@ -128,7 +132,8 @@ export async function encryptSecret(
   plaintext: string,
   envOrSecret?: string | EncryptionEnvLike
 ): Promise<string> {
-  const key = await deriveAesKey(resolveEncryptionSecret(envOrSecret));
+  const secret = resolveEncryptionSecret(envOrSecret);
+  const [key, keyTag] = await Promise.all([deriveAesKey(secret), computeKeyVersionTag(secret)]);
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
   const cipherBuffer = await crypto.subtle.encrypt(
@@ -136,7 +141,7 @@ export async function encryptSecret(
     key,
     encoder.encode(plaintext)
   );
-  return `v1:${toBase64Url(iv)}:${toBase64Url(new Uint8Array(cipherBuffer))}`;
+  return `kv1:${keyTag}:${toBase64Url(iv)}:${toBase64Url(new Uint8Array(cipherBuffer))}`;
 }
 
 export async function decryptSecret(
@@ -144,10 +149,15 @@ export async function decryptSecret(
   envOrSecret?: string | EncryptionEnvLike
 ): Promise<string> {
   const parts = encryptedPayload.trim().split(':');
+  let storedKeyTag: string | null = null;
   let ivRaw: string;
   let cipherRaw: string;
 
-  if (parts.length === 3 && parts[0] === 'v1') {
+  if (parts.length === 4 && parts[0] === 'kv1' && parts[1] && parts[2] && parts[3]) {
+    storedKeyTag = parts[1];
+    ivRaw = parts[2];
+    cipherRaw = parts[3];
+  } else if (parts.length === 3 && parts[0] === 'v1' && parts[1] && parts[2]) {
     ivRaw = parts[1];
     cipherRaw = parts[2];
   } else if (parts.length === 2 && parts[0] && parts[1]) {
@@ -157,9 +167,18 @@ export async function decryptSecret(
     throw new Error(`Invalid encrypted secret format (segments=${parts.length})`);
   }
 
+  const secret = resolveEncryptionSecret(envOrSecret);
+  const activeKeyTag = await computeKeyVersionTag(secret);
+  if (storedKeyTag && storedKeyTag !== activeKeyTag) {
+    const keySource = describeEncryptionSecretSource(envOrSecret);
+    throw new Error(
+      `Encryption key mismatch (storedTag=${storedKeyTag}, activeSource=${keySource}, activeTag=${activeKeyTag})`
+    );
+  }
+
   const iv = decodeEncodedBytes(ivRaw);
   const cipherBytes = decodeEncodedBytes(cipherRaw);
-  const key = await deriveAesKey(resolveEncryptionSecret(envOrSecret));
+  const key = await deriveAesKey(secret);
   const plainBuffer = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: iv as BufferSource },
     key,

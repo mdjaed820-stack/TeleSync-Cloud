@@ -1,6 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import {
+  MissingEncryptionKeyError,
   decryptSecret,
   describeEncryptionSecretSource,
   encryptSecret,
@@ -1340,32 +1341,40 @@ export function createHonoApp() {
     let credentialPreview = '';
     let telegramUsername = parsed.data.telegramUsername || '';
 
-    if (parsed.data.accountType === 'bot') {
-      const token = (parsed.data.botToken || '').trim();
-      if (!validateTelegramBotToken(token)) {
-        return c.json(
-          { error: 'Invalid Telegram Bot Token format (expected digits:secret_string).' },
-          400
-        );
+    try {
+      if (parsed.data.accountType === 'bot') {
+        const token = (parsed.data.botToken || '').trim();
+        if (!validateTelegramBotToken(token)) {
+          return c.json(
+            { error: 'Invalid Telegram Bot Token format (expected digits:secret_string).' },
+            400
+          );
+        }
+        botTokenEnc = await encryptSecret(token, c.env);
+        credentialPreview = maskCredential(token);
+        if (!telegramUsername) {
+          telegramUsername = `@${parsed.data.label.toLowerCase().replace(/[^a-z0-9_]/g, '')}_bot`;
+        }
+      } else {
+        const apiId = (parsed.data.apiId || '').trim();
+        const apiHash = (parsed.data.apiHash || '').trim();
+        const sessionStr = (parsed.data.sessionString || '').trim();
+        if (!apiId || !/^\d{4,12}$/.test(apiId)) {
+          return c.json({ error: 'Valid numeric Telegram App ID is required.' }, 400);
+        }
+        if (apiHash.length < 16 || sessionStr.length < 16) {
+          return c.json({ error: 'Valid App Hash and Session String are required.' }, 400);
+        }
+        apiHashEnc = await encryptSecret(apiHash, c.env);
+        sessionEnc = await encryptSecret(sessionStr, c.env);
+        credentialPreview = maskCredential(sessionStr);
       }
-      botTokenEnc = await encryptSecret(token, c.env);
-      credentialPreview = maskCredential(token);
-      if (!telegramUsername) {
-        telegramUsername = `@${parsed.data.label.toLowerCase().replace(/[^a-z0-9_]/g, '')}_bot`;
+    } catch (err) {
+      if (err instanceof MissingEncryptionKeyError) {
+        console.error('[accounts/create] Encryption key missing in Worker environment');
+        return c.json({ error: err.message }, 500);
       }
-    } else {
-      const apiId = (parsed.data.apiId || '').trim();
-      const apiHash = (parsed.data.apiHash || '').trim();
-      const sessionStr = (parsed.data.sessionString || '').trim();
-      if (!apiId || !/^\d{4,12}$/.test(apiId)) {
-        return c.json({ error: 'Valid numeric Telegram App ID is required.' }, 400);
-      }
-      if (apiHash.length < 16 || sessionStr.length < 16) {
-        return c.json({ error: 'Valid App Hash and Session String are required.' }, 400);
-      }
-      apiHashEnc = await encryptSecret(apiHash, c.env);
-      sessionEnc = await encryptSecret(sessionStr, c.env);
-      credentialPreview = maskCredential(sessionStr);
+      throw err;
     }
 
     await c.env.DB.prepare(
@@ -1688,7 +1697,22 @@ export function createHonoApp() {
 
     const now = new Date().toISOString();
     const id = generateId('acc');
-    const sessionEnc = await encryptSecret(sessionString, c.env);
+    let sessionEnc = '';
+    try {
+      sessionEnc = await encryptSecret(sessionString, c.env);
+    } catch (err) {
+      if (err instanceof MissingEncryptionKeyError) {
+        console.error('[otp/verify] Encryption key missing in Worker environment');
+        await logToDb(c.env.DB, {
+          level: 'error',
+          category: 'auth',
+          userId: auth.id,
+          message: 'Refused to save Telegram session because server encryption key is not configured',
+        });
+        return c.json({ error: err.message }, 500);
+      }
+      throw err;
+    }
     const credentialPreview = maskCredential(sessionString);
     const maskedPhone = maskPhone(normalizedPhone);
 
@@ -1890,6 +1914,9 @@ export function createHonoApp() {
         message: 'Failed to decrypt stored Telegram session during folder sync',
         meta: { accountId: id, keySource, reason },
       });
+      if (err instanceof MissingEncryptionKeyError) {
+        return c.json({ error: err.message }, 500);
+      }
       return c.json(
         {
           error:
@@ -2141,6 +2168,9 @@ export function createHonoApp() {
         message: `Failed to decrypt stored Telegram session during ${actionLabel}`,
         meta: { accountId, keySource, reason },
       });
+      if (err instanceof MissingEncryptionKeyError) {
+        return { ok: false, response: c.json({ error: err.message }, 500) };
+      }
       return {
         ok: false,
         response: c.json(
@@ -2438,6 +2468,9 @@ export function createHonoApp() {
           keySource,
           reason,
         });
+        if (err instanceof MissingEncryptionKeyError) {
+          return c.json({ error: err.message }, 500);
+        }
         return c.json(
           {
             error:

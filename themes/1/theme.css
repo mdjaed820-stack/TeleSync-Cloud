@@ -1,0 +1,46 @@
+/* Immutable v1.0.0 Theme Baseline — Dark Obsidian & Indigo */
+
+@layer base {
+  html[data-theme-version="1"] {
+    color-scheme: dark;
+    background-color: #09090b;
+    scroll-behavior: smooth;
+  }
+
+  html[data-theme-version="1"] body {
+    background-color: #09090b;
+    color: #f4f4f5;
+    background-image:
+      radial-gradient(ellipse 65% 45% at 15% -5%, rgba(99, 102, 241, 0.14), transparent 65%),
+      radial-gradient(ellipse 55% 40% at 88% 8%, rgba(139, 92, 246, 0.1), transparent 65%);
+    background-attachment: fixed;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html[data-theme-version="1"] {
+      scroll-behavior: auto;
+    }
+
+    html[data-theme-version="1"] *,
+    html[data-theme-version="1"] *::before,
+    html[data-theme-version="1"] *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+html[data-theme-version="1"] .obsidian-glass {
+  background-color: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+}
+
+html[data-theme-version="1"] .no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html[data-theme-version="1"] .no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

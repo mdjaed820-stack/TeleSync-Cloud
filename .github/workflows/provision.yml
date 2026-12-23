@@ -20,6 +20,11 @@ on:
         required: false
         default: main
         type: string
+      theme_version:
+        description: UI theme version to compile at build time, e.g. 1
+        required: false
+        default: '1'
+        type: string
 
 permissions:
   contents: read
@@ -33,7 +38,8 @@ jobs:
       - name: Log Selected Release Tag
         env:
           RELEASE_TAG: ${{ inputs.release_tag || 'main' }}
-        run: echo "Deploying release_tag=${RELEASE_TAG}"
+          THEME_VERSION: ${{ github.event.inputs.theme_version || '1' }}
+        run: echo "Deploying release_tag=${RELEASE_TAG} theme_version=${THEME_VERSION}"
 
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -110,6 +116,8 @@ jobs:
 
       - name: Install Dependencies & Build
         id: build
+        env:
+          NEXT_PUBLIC_THEME_VERSION: ${{ github.event.inputs.theme_version || '1' }}
         run: |
           set -euo pipefail
           echo "STEP_ERROR=Dependency installation or build failed" >> "$GITHUB_ENV"
@@ -224,57 +232,123 @@ jobs:
           MASTER_BRIDGE_SECRET: ${{ secrets.MASTER_BRIDGE_SECRET }}
           GH_SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
           GH_ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
+          GH_JWT_SECRET: ${{ secrets.JWT_SECRET }}
           GH_SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
         run: |
           set -euo pipefail
           echo "STEP_ERROR=Worker deployment failed" >> "$GITHUB_ENV"
           npx --yes wrangler deploy
+
+          RAW_SECRETS_OUTPUT=""
+          if RAW_SECRETS_OUTPUT=$(npx --yes wrangler secret list --format json 2>/dev/null); then
+            SECRET_LIST_OK="1"
+          elif RAW_SECRETS_OUTPUT=$(npx --yes wrangler secret list 2>/dev/null); then
+            SECRET_LIST_OK="1"
+          else
+            SECRET_LIST_OK="0"
+          fi
+
+          SECRET_FLAGS=$(SECRET_LIST_OK="$SECRET_LIST_OK" RAW_SECRETS_OUTPUT="$RAW_SECRETS_OUTPUT" node -e '
+            if (process.env.SECRET_LIST_OK !== "1") {
+              process.stdout.write("unknown unknown unknown unknown unknown unknown");
+              process.exit(0);
+            }
+            const raw = String(process.env.RAW_SECRETS_OUTPUT || "").trim();
+            const start = raw.indexOf("[");
+            const end = raw.lastIndexOf("]");
+            if (start === -1 || end === -1 || end < start) {
+              process.stdout.write("unknown unknown unknown unknown unknown unknown");
+              process.exit(0);
+            }
+            try {
+              const list = JSON.parse(raw.slice(start, end + 1));
+              const names = new Set(Array.isArray(list) ? list.map((x) => x && x.name) : []);
+              const flag = (k) => (names.has(k) ? "1" : "0");
+              process.stdout.write([
+                flag("SESSION_ENCRYPTION_KEY"),
+                flag("ENCRYPTION_KEY"),
+                flag("MASTER_BRIDGE_SECRET"),
+                flag("BRIDGE_SECRET"),
+                flag("JWT_SECRET"),
+                flag("SESSION_SECRET"),
+              ].join(" "));
+            } catch {
+              process.stdout.write("unknown unknown unknown unknown unknown unknown");
+            }
+          ')
+
+          read -r HAS_SESSION_ENC_KEY HAS_ENCRYPTION_KEY HAS_MASTER_BRIDGE_SECRET HAS_BRIDGE_SECRET HAS_JWT_SECRET HAS_SESSION_SECRET <<< "$SECRET_FLAGS"
+
+          # Sync BRIDGE_SECRET for bridge calls when provided and not already present
           if [ -n "${MASTER_BRIDGE_SECRET:-}" ]; then
             echo "::add-mask::${MASTER_BRIDGE_SECRET}"
-            printf '%s' "$MASTER_BRIDGE_SECRET" | npx --yes wrangler secret put BRIDGE_SECRET
+            if [ "$HAS_BRIDGE_SECRET" = "0" ]; then
+              printf '%s' "$MASTER_BRIDGE_SECRET" | npx --yes wrangler secret put BRIDGE_SECRET
+            else
+              echo "Preserving existing Cloudflare Worker BRIDGE_SECRET (state=${HAS_BRIDGE_SECRET})."
+            fi
+            if [ "$HAS_MASTER_BRIDGE_SECRET" = "0" ]; then
+              printf '%s' "$MASTER_BRIDGE_SECRET" | npx --yes wrangler secret put MASTER_BRIDGE_SECRET
+              HAS_MASTER_BRIDGE_SECRET="1"
+            else
+              echo "Preserving existing Cloudflare Worker MASTER_BRIDGE_SECRET (state=${HAS_MASTER_BRIDGE_SECRET})."
+            fi
           fi
 
-          if EXISTING_SECRETS_JSON=$(npx --yes wrangler secret list --format json 2>/dev/null); then
-            SECRET_FLAGS=$(EXISTING_SECRETS_JSON="$EXISTING_SECRETS_JSON" node -e '
-              try {
-                const list = JSON.parse(process.env.EXISTING_SECRETS_JSON || "[]");
-                const names = new Set(Array.isArray(list) ? list.map((x) => x && x.name) : []);
-                const hasEnc = names.has("SESSION_ENCRYPTION_KEY") || names.has("ENCRYPTION_KEY") ? "1" : "0";
-                const hasSess = names.has("SESSION_SECRET") ? "1" : "0";
-                process.stdout.write(`${hasEnc} ${hasSess}`);
-              } catch {
-                process.stdout.write("unknown unknown");
-              }
-            ')
-          else
-            SECRET_FLAGS="unknown unknown"
+          # Preserve existing JWT_SECRET; only set if explicitly provided and not already present
+          if [ -n "${GH_JWT_SECRET:-}" ]; then
+            echo "::add-mask::${GH_JWT_SECRET}"
+            if [ "$HAS_JWT_SECRET" = "0" ]; then
+              printf '%s' "$GH_JWT_SECRET" | npx --yes wrangler secret put JWT_SECRET
+              HAS_JWT_SECRET="1"
+            else
+              echo "Preserving existing Cloudflare Worker JWT_SECRET (state=${HAS_JWT_SECRET})."
+            fi
           fi
-          HAS_ENC_SECRET="${SECRET_FLAGS%% *}"
-          HAS_SESS_SECRET="${SECRET_FLAGS##* }"
 
+          # Preserve existing ENCRYPTION_KEY; only set if explicitly provided and not already present
+          if [ -n "${GH_ENCRYPTION_KEY:-}" ]; then
+            echo "::add-mask::${GH_ENCRYPTION_KEY}"
+            if [ "$HAS_ENCRYPTION_KEY" = "0" ]; then
+              printf '%s' "$GH_ENCRYPTION_KEY" | npx --yes wrangler secret put ENCRYPTION_KEY
+              HAS_ENCRYPTION_KEY="1"
+            else
+              echo "Preserving existing Cloudflare Worker ENCRYPTION_KEY (state=${HAS_ENCRYPTION_KEY})."
+            fi
+          fi
+
+          # Preserve existing SESSION_ENCRYPTION_KEY; only set if explicitly provided and absent,
+          # or generate once ONLY when none of the 4 encryption secrets exist yet.
           if [ -n "${GH_SESSION_ENCRYPTION_KEY:-}" ]; then
             echo "::add-mask::${GH_SESSION_ENCRYPTION_KEY}"
-            printf '%s' "$GH_SESSION_ENCRYPTION_KEY" | npx --yes wrangler secret put SESSION_ENCRYPTION_KEY
-          elif [ -n "${GH_ENCRYPTION_KEY:-}" ]; then
-            echo "::add-mask::${GH_ENCRYPTION_KEY}"
-            printf '%s' "$GH_ENCRYPTION_KEY" | npx --yes wrangler secret put ENCRYPTION_KEY
-          elif [ "$HAS_ENC_SECRET" = "0" ]; then
+            if [ "$HAS_SESSION_ENC_KEY" = "0" ]; then
+              printf '%s' "$GH_SESSION_ENCRYPTION_KEY" | npx --yes wrangler secret put SESSION_ENCRYPTION_KEY
+              HAS_SESSION_ENC_KEY="1"
+            else
+              echo "Preserving existing Cloudflare Worker SESSION_ENCRYPTION_KEY (state=${HAS_SESSION_ENC_KEY})."
+            fi
+          elif [ "$HAS_SESSION_ENC_KEY" = "0" ] && [ "$HAS_ENCRYPTION_KEY" = "0" ] && [ "$HAS_MASTER_BRIDGE_SECRET" = "0" ] && [ "$HAS_JWT_SECRET" = "0" ]; then
             GENERATED_ENC_KEY=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')
             echo "::add-mask::${GENERATED_ENC_KEY}"
             printf '%s' "$GENERATED_ENC_KEY" | npx --yes wrangler secret put SESSION_ENCRYPTION_KEY
           else
-            echo "Preserving existing Cloudflare Worker encryption secret (state=${HAS_ENC_SECRET})."
+            echo "Preserving existing Cloudflare Worker encryption key configuration."
           fi
 
+          # Preserve existing SESSION_SECRET; only set when absent
           if [ -n "${GH_SESSION_SECRET:-}" ]; then
             echo "::add-mask::${GH_SESSION_SECRET}"
-            printf '%s' "$GH_SESSION_SECRET" | npx --yes wrangler secret put SESSION_SECRET
-          elif [ "$HAS_SESS_SECRET" = "0" ]; then
+            if [ "$HAS_SESSION_SECRET" = "0" ]; then
+              printf '%s' "$GH_SESSION_SECRET" | npx --yes wrangler secret put SESSION_SECRET
+            else
+              echo "Preserving existing Cloudflare Worker SESSION_SECRET (state=${HAS_SESSION_SECRET})."
+            fi
+          elif [ "$HAS_SESSION_SECRET" = "0" ]; then
             GENERATED_SESS_SECRET=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')
             echo "::add-mask::${GENERATED_SESS_SECRET}"
             printf '%s' "$GENERATED_SESS_SECRET" | npx --yes wrangler secret put SESSION_SECRET
           else
-            echo "Preserving existing Cloudflare Worker session secret (state=${HAS_SESS_SECRET})."
+            echo "Preserving existing Cloudflare Worker session secret (state=${HAS_SESSION_SECRET})."
           fi
 
           sed -i '/^STEP_ERROR=/d' "$GITHUB_ENV" || true
