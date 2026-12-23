@@ -1,4 +1,4 @@
-import { decryptSecret, generateId } from '../lib/crypto';
+import { decryptSecret, describeEncryptionSecretSource, generateId } from '../lib/crypto';
 import { logToDb } from '../lib/logger';
 import { computeNextRunAt, runDbBatch, toSqliteUtc } from '../lib/scheduler';
 import {
@@ -727,21 +727,33 @@ export async function dispatchSingleTask(
   let decryptedBotToken: string | null = null;
   let decryptedApiHash: string | null = null;
   let decryptedSession: string | null = null;
+  let credentialDecryptError: string | null = null;
 
   if (task.sandbox_mode !== 1) {
     try {
       if (account.account_type === 'bot' && account.bot_token_enc) {
-        decryptedBotToken = await decryptSecret(account.bot_token_enc, env.ENCRYPTION_KEY);
+        decryptedBotToken = await decryptSecret(account.bot_token_enc, env);
       } else if (account.account_type === 'mtproto') {
         if (account.api_hash_enc) {
-          decryptedApiHash = await decryptSecret(account.api_hash_enc, env.ENCRYPTION_KEY);
+          decryptedApiHash = await decryptSecret(account.api_hash_enc, env);
         }
         if (account.session_string_enc) {
-          decryptedSession = await decryptSecret(account.session_string_enc, env.ENCRYPTION_KEY);
+          decryptedSession = await decryptSecret(account.session_string_enc, env);
         }
       }
-    } catch {
-      lastError = 'Unable to unlock saved credentials. Reconnect your account slot.';
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      const keySource = describeEncryptionSecretSource(env);
+      console.error('[dispatcher] Failed to decrypt stored Telegram credentials', {
+        taskId: task.id,
+        accountId: account.id,
+        accountType: account.account_type,
+        keySource,
+        reason,
+      });
+      credentialDecryptError =
+        'Stored credentials for this Telegram account could not be decrypted. Please remove and reconnect this account in the Accounts tab.';
+      lastError = credentialDecryptError;
     }
   }
 
@@ -773,8 +785,8 @@ export async function dispatchSingleTask(
     } else if (account.account_type === 'bot') {
       if (!decryptedBotToken) {
         status = 'failed';
-        errorCode = 'CREDENTIAL_ERROR';
-        errorMessage = lastError || 'Bot token unavailable';
+        errorCode = credentialDecryptError ? 'CREDENTIAL_DECRYPT_ERROR' : 'CREDENTIAL_ERROR';
+        errorMessage = credentialDecryptError || lastError || 'Bot token unavailable';
       } else {
         const res = await callTelegramBotApi(
           decryptedBotToken,
@@ -789,6 +801,12 @@ export async function dispatchSingleTask(
         errorMessage = res.errorMessage;
         retryAfterSec = res.retryAfterSec;
       }
+    } else if (credentialDecryptError || !decryptedSession) {
+      status = 'failed';
+      errorCode = 'CREDENTIAL_DECRYPT_ERROR';
+      errorMessage =
+        credentialDecryptError ||
+        'Stored credentials for this Telegram account could not be decrypted. Please remove and reconnect this account in the Accounts tab.';
     } else {
       const res = await callMtprotoBridge(env.DB, bridgeConn, {
         account_id: account.id,

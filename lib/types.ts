@@ -345,11 +345,14 @@ export interface WorkerBindings {
   PACKAGE_SLUG?: string;
   MASTER_PANEL_URL?: string;
   DEPLOYMENT_UPDATE_TOKEN?: string;
+  SESSION_ENCRYPTION_KEY?: string;
   ENCRYPTION_KEY?: string;
   SESSION_SECRET?: string;
+  JWT_SECRET?: string;
   ADMIN_PASSCODE?: string;
   BRIDGE_URL?: string;
   BRIDGE_SECRET?: string;
+  MASTER_BRIDGE_SECRET?: string;
   MTPROTO_BRIDGE_URL?: string;
   MTPROTO_BRIDGE_SECRET?: string;
   MTPROTO_BRIDGE_TIMEOUT_MS?: string;

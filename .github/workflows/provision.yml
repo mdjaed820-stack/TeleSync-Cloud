@@ -222,6 +222,9 @@ jobs:
         id: deploy
         env:
           MASTER_BRIDGE_SECRET: ${{ secrets.MASTER_BRIDGE_SECRET }}
+          GH_SESSION_ENCRYPTION_KEY: ${{ secrets.SESSION_ENCRYPTION_KEY }}
+          GH_ENCRYPTION_KEY: ${{ secrets.ENCRYPTION_KEY }}
+          GH_SESSION_SECRET: ${{ secrets.SESSION_SECRET }}
         run: |
           set -euo pipefail
           echo "STEP_ERROR=Worker deployment failed" >> "$GITHUB_ENV"
@@ -230,6 +233,50 @@ jobs:
             echo "::add-mask::${MASTER_BRIDGE_SECRET}"
             printf '%s' "$MASTER_BRIDGE_SECRET" | npx --yes wrangler secret put BRIDGE_SECRET
           fi
+
+          if EXISTING_SECRETS_JSON=$(npx --yes wrangler secret list --format json 2>/dev/null); then
+            SECRET_FLAGS=$(EXISTING_SECRETS_JSON="$EXISTING_SECRETS_JSON" node -e '
+              try {
+                const list = JSON.parse(process.env.EXISTING_SECRETS_JSON || "[]");
+                const names = new Set(Array.isArray(list) ? list.map((x) => x && x.name) : []);
+                const hasEnc = names.has("SESSION_ENCRYPTION_KEY") || names.has("ENCRYPTION_KEY") ? "1" : "0";
+                const hasSess = names.has("SESSION_SECRET") ? "1" : "0";
+                process.stdout.write(`${hasEnc} ${hasSess}`);
+              } catch {
+                process.stdout.write("unknown unknown");
+              }
+            ')
+          else
+            SECRET_FLAGS="unknown unknown"
+          fi
+          HAS_ENC_SECRET="${SECRET_FLAGS%% *}"
+          HAS_SESS_SECRET="${SECRET_FLAGS##* }"
+
+          if [ -n "${GH_SESSION_ENCRYPTION_KEY:-}" ]; then
+            echo "::add-mask::${GH_SESSION_ENCRYPTION_KEY}"
+            printf '%s' "$GH_SESSION_ENCRYPTION_KEY" | npx --yes wrangler secret put SESSION_ENCRYPTION_KEY
+          elif [ -n "${GH_ENCRYPTION_KEY:-}" ]; then
+            echo "::add-mask::${GH_ENCRYPTION_KEY}"
+            printf '%s' "$GH_ENCRYPTION_KEY" | npx --yes wrangler secret put ENCRYPTION_KEY
+          elif [ "$HAS_ENC_SECRET" = "0" ]; then
+            GENERATED_ENC_KEY=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')
+            echo "::add-mask::${GENERATED_ENC_KEY}"
+            printf '%s' "$GENERATED_ENC_KEY" | npx --yes wrangler secret put SESSION_ENCRYPTION_KEY
+          else
+            echo "Preserving existing Cloudflare Worker encryption secret (state=${HAS_ENC_SECRET})."
+          fi
+
+          if [ -n "${GH_SESSION_SECRET:-}" ]; then
+            echo "::add-mask::${GH_SESSION_SECRET}"
+            printf '%s' "$GH_SESSION_SECRET" | npx --yes wrangler secret put SESSION_SECRET
+          elif [ "$HAS_SESS_SECRET" = "0" ]; then
+            GENERATED_SESS_SECRET=$(node -e 'process.stdout.write(require("crypto").randomBytes(32).toString("hex"))')
+            echo "::add-mask::${GENERATED_SESS_SECRET}"
+            printf '%s' "$GENERATED_SESS_SECRET" | npx --yes wrangler secret put SESSION_SECRET
+          else
+            echo "Preserving existing Cloudflare Worker session secret (state=${HAS_SESS_SECRET})."
+          fi
+
           sed -i '/^STEP_ERROR=/d' "$GITHUB_ENV" || true
 
       - name: Report Deployment Status Callback

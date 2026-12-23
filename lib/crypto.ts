@@ -38,10 +38,67 @@ function timingSafeEqualBytes(a: Uint8Array, b: Uint8Array): boolean {
   return diff === 0;
 }
 
-export function resolveEncryptionSecret(envSecret?: string): string {
-  if (envSecret && envSecret.trim().length >= 16) {
-    return envSecret.trim();
+export interface EncryptionEnvLike {
+  SESSION_ENCRYPTION_KEY?: string;
+  ENCRYPTION_KEY?: string;
+  MASTER_BRIDGE_SECRET?: string;
+  BRIDGE_SECRET?: string;
+  MTPROTO_BRIDGE_SECRET?: string;
+  JWT_SECRET?: string;
+  SESSION_SECRET?: string;
+}
+
+const ENCRYPTION_ENV_ORDER: Array<keyof EncryptionEnvLike> = [
+  'SESSION_ENCRYPTION_KEY',
+  'ENCRYPTION_KEY',
+  'MASTER_BRIDGE_SECRET',
+  'BRIDGE_SECRET',
+  'MTPROTO_BRIDGE_SECRET',
+  'JWT_SECRET',
+  'SESSION_SECRET',
+];
+
+function decodeEncodedBytes(input: string): Uint8Array {
+  const clean = input.trim();
+  if (/^[0-9a-f]+$/i.test(clean) && clean.length % 2 === 0 && clean.length >= 24) {
+    const out = new Uint8Array(clean.length / 2);
+    for (let i = 0; i < out.length; i += 1) {
+      out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+    }
+    return out;
   }
+  return fromBase64Url(clean);
+}
+
+export function describeEncryptionSecretSource(envOrSecret?: string | EncryptionEnvLike): string {
+  if (typeof envOrSecret === 'string') {
+    return envOrSecret.trim() ? 'direct_secret' : 'ephemeral';
+  }
+  if (envOrSecret && typeof envOrSecret === 'object') {
+    for (const key of ENCRYPTION_ENV_ORDER) {
+      const val = envOrSecret[key];
+      if (typeof val === 'string' && val.trim().length > 0) {
+        return key;
+      }
+    }
+  }
+  return 'ephemeral';
+}
+
+export function resolveEncryptionSecret(envOrSecret?: string | EncryptionEnvLike): string {
+  if (typeof envOrSecret === 'string') {
+    if (envOrSecret.trim().length > 0) {
+      return envOrSecret.trim();
+    }
+  } else if (envOrSecret && typeof envOrSecret === 'object') {
+    for (const key of ENCRYPTION_ENV_ORDER) {
+      const val = envOrSecret[key];
+      if (typeof val === 'string' && val.trim().length > 0) {
+        return val.trim();
+      }
+    }
+  }
+
   if (!ephemeralEncryptionKey) {
     const raw = new Uint8Array(32);
     crypto.getRandomValues(raw);
@@ -67,8 +124,11 @@ async function deriveAesKey(secret: string): Promise<CryptoKey> {
   return crypto.subtle.importKey('raw', hashBuffer, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
 }
 
-export async function encryptSecret(plaintext: string, envSecret?: string): Promise<string> {
-  const key = await deriveAesKey(resolveEncryptionSecret(envSecret));
+export async function encryptSecret(
+  plaintext: string,
+  envOrSecret?: string | EncryptionEnvLike
+): Promise<string> {
+  const key = await deriveAesKey(resolveEncryptionSecret(envOrSecret));
   const iv = new Uint8Array(12);
   crypto.getRandomValues(iv);
   const cipherBuffer = await crypto.subtle.encrypt(
@@ -79,14 +139,27 @@ export async function encryptSecret(plaintext: string, envSecret?: string): Prom
   return `v1:${toBase64Url(iv)}:${toBase64Url(new Uint8Array(cipherBuffer))}`;
 }
 
-export async function decryptSecret(encryptedPayload: string, envSecret?: string): Promise<string> {
-  const parts = encryptedPayload.split(':');
-  if (parts.length !== 3 || parts[0] !== 'v1') {
-    throw new Error('Invalid encrypted secret format');
+export async function decryptSecret(
+  encryptedPayload: string,
+  envOrSecret?: string | EncryptionEnvLike
+): Promise<string> {
+  const parts = encryptedPayload.trim().split(':');
+  let ivRaw: string;
+  let cipherRaw: string;
+
+  if (parts.length === 3 && parts[0] === 'v1') {
+    ivRaw = parts[1];
+    cipherRaw = parts[2];
+  } else if (parts.length === 2 && parts[0] && parts[1]) {
+    ivRaw = parts[0];
+    cipherRaw = parts[1];
+  } else {
+    throw new Error(`Invalid encrypted secret format (segments=${parts.length})`);
   }
-  const iv = fromBase64Url(parts[1]);
-  const cipherBytes = fromBase64Url(parts[2]);
-  const key = await deriveAesKey(resolveEncryptionSecret(envSecret));
+
+  const iv = decodeEncodedBytes(ivRaw);
+  const cipherBytes = decodeEncodedBytes(cipherRaw);
+  const key = await deriveAesKey(resolveEncryptionSecret(envOrSecret));
   const plainBuffer = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv: iv as BufferSource },
     key,

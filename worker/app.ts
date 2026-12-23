@@ -2,6 +2,7 @@ import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import {
   decryptSecret,
+  describeEncryptionSecretSource,
   encryptSecret,
   generateId,
   hashPassword,
@@ -435,7 +436,7 @@ async function resolveGoogleOAuthConfig(c: Context<HonoAppEnv>): Promise<{
   let clientSecret = (c.env.GOOGLE_CLIENT_SECRET || '').trim();
   if (map.google_client_secret_enc) {
     try {
-      clientSecret = await decryptSecret(map.google_client_secret_enc, c.env.ENCRYPTION_KEY);
+      clientSecret = await decryptSecret(map.google_client_secret_enc, c.env);
     } catch {
       // Keep env fallback if stored ciphertext cannot be decrypted
     }
@@ -624,7 +625,7 @@ async function loadTakaPulseRuntimeConfig(c: Context<HonoAppEnv>): Promise<{
   let dbBrandKey = rawDbKey;
   if (rawDbKey.startsWith('v1:')) {
     try {
-      dbBrandKey = await decryptSecret(rawDbKey, c.env.ENCRYPTION_KEY);
+      dbBrandKey = await decryptSecret(rawDbKey, c.env);
     } catch {
       dbBrandKey = '';
     }
@@ -1331,7 +1332,7 @@ export function createHonoApp() {
           400
         );
       }
-      botTokenEnc = await encryptSecret(token, c.env.ENCRYPTION_KEY);
+      botTokenEnc = await encryptSecret(token, c.env);
       credentialPreview = maskCredential(token);
       if (!telegramUsername) {
         telegramUsername = `@${parsed.data.label.toLowerCase().replace(/[^a-z0-9_]/g, '')}_bot`;
@@ -1346,8 +1347,8 @@ export function createHonoApp() {
       if (apiHash.length < 16 || sessionStr.length < 16) {
         return c.json({ error: 'Valid App Hash and Session String are required.' }, 400);
       }
-      apiHashEnc = await encryptSecret(apiHash, c.env.ENCRYPTION_KEY);
-      sessionEnc = await encryptSecret(sessionStr, c.env.ENCRYPTION_KEY);
+      apiHashEnc = await encryptSecret(apiHash, c.env);
+      sessionEnc = await encryptSecret(sessionStr, c.env);
       credentialPreview = maskCredential(sessionStr);
     }
 
@@ -1671,7 +1672,7 @@ export function createHonoApp() {
 
     const now = new Date().toISOString();
     const id = generateId('acc');
-    const sessionEnc = await encryptSecret(sessionString, c.env.ENCRYPTION_KEY);
+    const sessionEnc = await encryptSecret(sessionString, c.env);
     const credentialPreview = maskCredential(sessionString);
     const maskedPhone = maskPhone(normalizedPhone);
 
@@ -1856,9 +1857,30 @@ export function createHonoApp() {
 
     let sessionString = '';
     try {
-      sessionString = await decryptSecret(sessionEnc, c.env.ENCRYPTION_KEY);
-    } catch {
-      return c.json({ error: 'Unable to read stored account session securely.' }, 500);
+      sessionString = await decryptSecret(sessionEnc, c.env);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      const keySource = describeEncryptionSecretSource(c.env);
+      console.error('[sync-folders] Failed to decrypt stored Telegram session', {
+        accountId: id,
+        userId: auth.id,
+        keySource,
+        reason,
+      });
+      await logToDb(c.env.DB, {
+        level: 'error',
+        category: 'auth',
+        userId: auth.id,
+        message: 'Failed to decrypt stored Telegram session during folder sync',
+        meta: { accountId: id, keySource, reason },
+      });
+      return c.json(
+        {
+          error:
+            'This account session could not be decrypted (for example, after an encryption secret update). Please remove and reconnect this Phone + OTP account.',
+        },
+        422
+      );
     }
 
     const conn = await resolveBridgeConnection(c.env);
@@ -3338,7 +3360,7 @@ export function createHonoApp() {
       if (newGoogleSecret.length < 8) {
         return c.json({ error: 'Google Client Secret looks too short.' }, 400);
       }
-      const encGoogle = await encryptSecret(newGoogleSecret, c.env.ENCRYPTION_KEY);
+      const encGoogle = await encryptSecret(newGoogleSecret, c.env);
       pairs.push(['google_client_secret_enc', encGoogle]);
       pairs.push(['google_client_secret_preview', maskCredential(newGoogleSecret)]);
     }
