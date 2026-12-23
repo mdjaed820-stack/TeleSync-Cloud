@@ -2198,6 +2198,9 @@ export function createHonoApp() {
     if (auth instanceof Response) return auth;
 
     const id = c.req.param('id');
+    if (!id) {
+      return c.json({ error: 'Account ID is required.' }, 400);
+    }
     const rawBody = await c.req.json().catch(() => ({}));
     const parsed = accountDialogsSchema.safeParse(rawBody || {});
     if (!parsed.success) {
@@ -2298,6 +2301,9 @@ export function createHonoApp() {
     if (auth instanceof Response) return auth;
 
     const id = c.req.param('id');
+    if (!id) {
+      return c.json({ error: 'Account ID is required.' }, 400);
+    }
     const rawBody = await c.req.json().catch(() => null);
     const parsed = accountMessagesSchema.safeParse(rawBody);
     if (!parsed.success) {
@@ -2398,6 +2404,9 @@ export function createHonoApp() {
     if (auth instanceof Response) return auth;
 
     const id = c.req.param('id');
+    if (!id) {
+      return c.json({ error: 'Account ID is required.' }, 400);
+    }
     const rawBody = await c.req.json().catch(() => null);
     const parsed = accountSendSchema.safeParse(rawBody);
     if (!parsed.success) {
