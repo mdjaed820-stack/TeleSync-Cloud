@@ -13,18 +13,33 @@ from telethon.tl.functions.messages import GetDialogFiltersRequest
 
 TG_API_ID = int(os.environ.get("TG_API_ID", "0"))
 TG_API_HASH = os.environ.get("TG_API_HASH", "")
-BRIDGE_SECRET = os.environ.get("BRIDGE_SECRET", "")
+BRIDGE_SECRET = (
+    os.environ.get("MASTER_BRIDGE_SECRET")
+    or os.environ.get("BRIDGE_SECRET")
+    or ""
+).strip()
 
-app = FastAPI(title="TeleSync MTProto Bridge", version="2.0.0")
+app = FastAPI(title="TeleSync MTProto Bridge", version="2.1.0")
 
 # Optional backward-compatibility fallback when a legacy client omits temp_session
 PENDING_LOGINS: dict[str, dict] = {}
 
 
-def verify_bridge_secret(x_bridge_secret: Optional[str]) -> None:
+def verify_bridge_secret(
+    x_bridge_secret: Optional[str],
+    authorization: Optional[str] = None,
+) -> None:
     if not BRIDGE_SECRET:
-        raise HTTPException(status_code=500, detail="BRIDGE_SECRET is not configured")
-    if not x_bridge_secret or not hmac.compare_digest(x_bridge_secret, BRIDGE_SECRET):
+        raise HTTPException(
+            status_code=500,
+            detail="MASTER_BRIDGE_SECRET / BRIDGE_SECRET is not configured",
+        )
+    candidate = (x_bridge_secret or "").strip()
+    if not candidate and authorization:
+        auth_clean = authorization.strip()
+        if auth_clean.lower().startswith("bearer "):
+            candidate = auth_clean[7:].strip()
+    if not candidate or not hmac.compare_digest(candidate, BRIDGE_SECRET):
         raise HTTPException(status_code=401, detail="Unauthorized bridge request")
 
 
@@ -62,6 +77,23 @@ class DispatchRequest(BaseModel):
 
 class SyncFoldersRequest(BaseModel):
     session_string: str
+
+
+class AccountDialogsRequest(BaseModel):
+    session_string: str
+    limit: int = 50
+
+
+class AccountMessagesRequest(BaseModel):
+    session_string: str
+    chat_id: str
+    limit: int = 20
+
+
+class AccountSendRequest(BaseModel):
+    session_string: str
+    chat_id: str
+    text: str
 
 
 @app.get("/health")
@@ -196,11 +228,19 @@ async def auth_verify_code(
 async def dispatch_post(
     payload: DispatchRequest,
     x_bridge_secret: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
 ):
-    verify_bridge_secret(x_bridge_secret)
+    verify_bridge_secret(x_bridge_secret, authorization)
     require_telegram_app_creds()
 
-    client = TelegramClient(StringSession(payload.session_string), TG_API_ID, TG_API_HASH)
+    session_str = (payload.session_string or "").strip()
+    if not session_str:
+        return JSONResponse(
+            status_code=400,
+            content={"ok": False, "error_code": "MISSING_SESSION", "error": "Missing Telegram session string."},
+        )
+
+    client = TelegramClient(StringSession(session_str), TG_API_ID, TG_API_HASH)
     await client.connect()
     try:
         target = (
@@ -215,15 +255,32 @@ async def dispatch_post(
                 else payload.source_ref
             )
             msg = await client.forward_messages(target, payload.source_message_id, source)
-            msg_id = str(msg.id) if hasattr(msg, "id") else ""
         else:
             if payload.media_type in ("image", "video") and payload.media_url:
                 msg = await client.send_file(target, payload.media_url, caption=payload.text)
             else:
                 msg = await client.send_message(target, payload.text)
-            msg_id = str(msg.id) if hasattr(msg, "id") else ""
 
-        return {"ok": True, "message_id": msg_id}
+        if isinstance(msg, list):
+            msg = msg[0] if msg else None
+        msg_id = str(msg.id) if (msg is not None and hasattr(msg, "id") and msg.id) else ""
+
+        if not msg_id:
+            return JSONResponse(
+                status_code=502,
+                content={
+                    "ok": False,
+                    "error_code": "MISSING_MESSAGE_ID",
+                    "error": "Telegram did not return a message ID for this dispatch.",
+                },
+            )
+
+        return {
+            "ok": True,
+            "message_id": msg_id,
+            "telegram_message_id": msg_id,
+            "chat_id": str(payload.target_chat_id),
+        }
     except FloodWaitError as e:
         return JSONResponse(
             status_code=429,
@@ -235,7 +292,10 @@ async def dispatch_post(
             },
         )
     except Exception as exc:
-        return {"ok": False, "error": str(exc)}
+        return JSONResponse(
+            status_code=502,
+            content={"ok": False, "error_code": "TELEGRAM_ERROR", "error": str(exc)},
+        )
     finally:
         await client.disconnect()
 
@@ -363,6 +423,241 @@ async def sync_groups_and_folders(
         raise HTTPException(
             status_code=500,
             detail=f"Unable to sync live Telegram groups and folders: {str(exc)}",
+        )
+    finally:
+        await client.disconnect()
+
+
+def _parse_chat_target(chat_id: str):
+    cleaned = (chat_id or "").strip()
+    if cleaned.lstrip("-").isdigit():
+        return int(cleaned)
+    return cleaned
+
+
+def _format_sender_name(sender, is_outgoing: bool) -> str:
+    if sender is None:
+        return "You" if is_outgoing else "Telegram"
+    first = str(getattr(sender, "first_name", "") or "").strip()
+    last = str(getattr(sender, "last_name", "") or "").strip()
+    full = f"{first} {last}".strip()
+    if full:
+        return full
+    title = str(getattr(sender, "title", "") or "").strip()
+    if title:
+        return title
+    username = str(getattr(sender, "username", "") or "").strip()
+    if username:
+        return f"@{username}"
+    return "You" if is_outgoing else "Unknown"
+
+
+@app.post("/account/dialogs")
+async def account_dialogs(
+    payload: AccountDialogsRequest,
+    x_bridge_secret: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    verify_bridge_secret(x_bridge_secret, authorization)
+    require_telegram_app_creds()
+
+    session_str = (payload.session_string or "").strip()
+    if not session_str:
+        raise HTTPException(status_code=400, detail="Missing Telegram session string.")
+
+    limit = max(1, min(100, int(payload.limit or 50)))
+    client = TelegramClient(StringSession(session_str), TG_API_ID, TG_API_HASH)
+    await client.connect()
+    try:
+        dialogs = await client.get_dialogs(limit=limit)
+        items: list[dict] = []
+        for dialog in dialogs:
+            entity = dialog.entity
+            username_raw = getattr(entity, "username", None)
+            if dialog.is_channel and not dialog.is_group:
+                dialog_type = "channel"
+            elif dialog.is_group:
+                dialog_type = "group"
+            else:
+                dialog_type = "user"
+
+            last_msg_obj = getattr(dialog, "message", None)
+            last_text = ""
+            if last_msg_obj is not None:
+                raw_text = str(getattr(last_msg_obj, "message", "") or "").strip()
+                if raw_text:
+                    last_text = raw_text[:180]
+                elif getattr(last_msg_obj, "media", None) is not None:
+                    last_text = "[Media attachment]"
+
+            dialog_date = getattr(dialog, "date", None)
+            items.append(
+                {
+                    "id": str(dialog.id),
+                    "title": str(dialog.title or dialog.name or dialog.id).strip(),
+                    "type": dialog_type,
+                    "username": f"@{username_raw}" if username_raw else "",
+                    "unread_count": max(0, int(getattr(dialog, "unread_count", 0) or 0)),
+                    "last_message": last_text,
+                    "last_message_date": dialog_date.isoformat() if dialog_date else "",
+                }
+            )
+
+        return {"ok": True, "dialogs": items}
+    except FloodWaitError as e:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "ok": False,
+                "error_code": "FLOOD_WAIT",
+                "retry_after": e.seconds,
+                "detail": f"Telegram rate limit active. Retry after {e.seconds}s.",
+            },
+        )
+    except Exception as exc:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "ok": False,
+                "error": str(exc),
+                "detail": f"Unable to load live Telegram dialogs: {str(exc)}",
+            },
+        )
+    finally:
+        await client.disconnect()
+
+
+@app.post("/account/messages")
+async def account_messages(
+    payload: AccountMessagesRequest,
+    x_bridge_secret: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    verify_bridge_secret(x_bridge_secret, authorization)
+    require_telegram_app_creds()
+
+    session_str = (payload.session_string or "").strip()
+    chat_id_raw = (payload.chat_id or "").strip()
+    if not session_str:
+        raise HTTPException(status_code=400, detail="Missing Telegram session string.")
+    if not chat_id_raw:
+        raise HTTPException(status_code=400, detail="Missing chat_id.")
+
+    limit = max(1, min(50, int(payload.limit or 20)))
+    target = _parse_chat_target(chat_id_raw)
+    client = TelegramClient(StringSession(session_str), TG_API_ID, TG_API_HASH)
+    await client.connect()
+    try:
+        raw_messages = await client.get_messages(target, limit=limit)
+        items: list[dict] = []
+        for msg in reversed(list(raw_messages)):
+            if msg is None:
+                continue
+            is_outgoing = bool(getattr(msg, "out", False))
+            sender_obj = None
+            try:
+                sender_obj = await msg.get_sender()
+            except Exception:
+                sender_obj = getattr(msg, "sender", None)
+            text = str(getattr(msg, "message", "") or "").strip()
+            if not text and getattr(msg, "media", None) is not None:
+                text = "[Media attachment]"
+            msg_date = getattr(msg, "date", None)
+            items.append(
+                {
+                    "id": str(msg.id),
+                    "sender": _format_sender_name(sender_obj, is_outgoing),
+                    "is_outgoing": is_outgoing,
+                    "text": text,
+                    "date": msg_date.isoformat() if msg_date else "",
+                }
+            )
+
+        return {"ok": True, "chat_id": chat_id_raw, "messages": items}
+    except FloodWaitError as e:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "ok": False,
+                "error_code": "FLOOD_WAIT",
+                "retry_after": e.seconds,
+                "detail": f"Telegram rate limit active. Retry after {e.seconds}s.",
+            },
+        )
+    except Exception as exc:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "ok": False,
+                "error": str(exc),
+                "detail": f"Unable to load live messages: {str(exc)}",
+            },
+        )
+    finally:
+        await client.disconnect()
+
+
+@app.post("/account/send")
+async def account_send(
+    payload: AccountSendRequest,
+    x_bridge_secret: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+):
+    verify_bridge_secret(x_bridge_secret, authorization)
+    require_telegram_app_creds()
+
+    session_str = (payload.session_string or "").strip()
+    chat_id_raw = (payload.chat_id or "").strip()
+    message_text = (payload.text or "").strip()
+    if not session_str:
+        raise HTTPException(status_code=400, detail="Missing Telegram session string.")
+    if not chat_id_raw:
+        raise HTTPException(status_code=400, detail="Missing chat_id.")
+    if not message_text:
+        raise HTTPException(status_code=400, detail="Message text cannot be empty.")
+
+    target = _parse_chat_target(chat_id_raw)
+    client = TelegramClient(StringSession(session_str), TG_API_ID, TG_API_HASH)
+    await client.connect()
+    try:
+        sent_msg = await client.send_message(target, message_text)
+        msg_id = str(sent_msg.id) if (sent_msg is not None and hasattr(sent_msg, "id") and sent_msg.id) else ""
+        if not msg_id:
+            return JSONResponse(
+                status_code=502,
+                content={
+                    "ok": False,
+                    "error_code": "MISSING_MESSAGE_ID",
+                    "error": "Telegram did not return a confirmed telegram_message_id.",
+                    "detail": "Telegram did not return a confirmed telegram_message_id.",
+                },
+            )
+        sent_date = getattr(sent_msg, "date", None)
+        return {
+            "ok": True,
+            "chat_id": chat_id_raw,
+            "telegram_message_id": msg_id,
+            "message_id": msg_id,
+            "date": sent_date.isoformat() if sent_date else "",
+        }
+    except FloodWaitError as e:
+        return JSONResponse(
+            status_code=429,
+            content={
+                "ok": False,
+                "error_code": "FLOOD_WAIT",
+                "retry_after": e.seconds,
+                "detail": f"Telegram rate limit active. Retry after {e.seconds}s.",
+            },
+        )
+    except Exception as exc:
+        return JSONResponse(
+            status_code=502,
+            content={
+                "ok": False,
+                "error": str(exc),
+                "detail": f"Failed to send live Telegram message: {str(exc)}",
+            },
         )
     finally:
         await client.disconnect()

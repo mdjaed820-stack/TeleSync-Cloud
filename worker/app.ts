@@ -35,6 +35,8 @@ import type {
   AutopostTask,
   GroupFolder,
   HonoAppEnv,
+  LiveDialog,
+  LiveMessage,
   LiveTelegramGroup,
   MediaType,
   PaymentOrder,
@@ -138,6 +140,20 @@ const createFolderSchema = z.object({
   name: z.string().trim().min(1).max(80),
   sourceType: z.enum(['telegram', 'custom']).default('custom'),
   groups: z.array(folderGroupInputSchema).min(1).max(500),
+});
+
+const accountDialogsSchema = z.object({
+  limit: z.number().int().min(1).max(100).optional().default(50),
+});
+
+const accountMessagesSchema = z.object({
+  chatId: z.string().trim().min(1).max(120),
+  limit: z.number().int().min(1).max(50).optional().default(20),
+});
+
+const accountSendSchema = z.object({
+  chatId: z.string().trim().min(1).max(120),
+  text: z.string().trim().min(1).max(4096),
 });
 
 const weekdayEnum = z.enum(['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']);
@@ -2048,6 +2064,544 @@ export function createHonoApp() {
           error: isTimeout
             ? 'Syncing live folders took too long. Please retry in a moment.'
             : 'Unable to reach Telegram live sync service right now.',
+        },
+        504
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  // ==================== LIVE WEB TELEGRAM ACCOUNT ACCESS ====================
+
+  async function resolveLiveAccountSession(
+    c: Context<HonoAppEnv>,
+    auth: UserProfile,
+    accountId: string,
+    actionLabel: string
+  ): Promise<
+    | {
+        ok: true;
+        account: Record<string, unknown>;
+        sessionString: string;
+        bridgeUrl: string;
+        bridgeSecret: string;
+        timeoutMs: number;
+      }
+    | { ok: false; response: Response }
+  > {
+    const account = await c.env.DB.prepare('SELECT * FROM tg_accounts WHERE id = ? AND user_id = ?')
+      .bind(accountId, auth.id)
+      .first<Record<string, unknown>>();
+
+    if (!account) {
+      return { ok: false, response: c.json({ error: 'Account slot not found.' }, 404) };
+    }
+
+    if (account.account_type !== 'mtproto') {
+      return {
+        ok: false,
+        response: c.json(
+          {
+            error:
+              'Live Web Telegram inbox requires a connected Personal Account (Phone + OTP).',
+          },
+          400
+        ),
+      };
+    }
+
+    const sessionEnc = String(account.session_string_enc || '').trim();
+    if (!sessionEnc) {
+      return {
+        ok: false,
+        response: c.json(
+          { error: 'Account session is missing. Please reconnect this Phone + OTP account.' },
+          400
+        ),
+      };
+    }
+
+    let sessionString = '';
+    try {
+      sessionString = await decryptSecret(sessionEnc, c.env);
+    } catch (err) {
+      const reason = err instanceof Error ? err.message : String(err);
+      const keySource = describeEncryptionSecretSource(c.env);
+      console.error(`[${actionLabel}] Failed to decrypt stored Telegram session`, {
+        accountId,
+        userId: auth.id,
+        keySource,
+        reason,
+      });
+      await logToDb(c.env.DB, {
+        level: 'error',
+        category: 'auth',
+        userId: auth.id,
+        message: `Failed to decrypt stored Telegram session during ${actionLabel}`,
+        meta: { accountId, keySource, reason },
+      });
+      return {
+        ok: false,
+        response: c.json(
+          {
+            error:
+              'This account session could not be decrypted (for example, after an encryption secret update). Please remove and reconnect this Phone + OTP account.',
+          },
+          422
+        ),
+      };
+    }
+
+    if (sessionString.startsWith('preview_session_')) {
+      return {
+        ok: false,
+        response: c.json(
+          {
+            error:
+              'This account uses an unverified preview session. Please remove and reconnect it with Phone + OTP.',
+          },
+          422
+        ),
+      };
+    }
+
+    const conn = await resolveBridgeConnection(c.env);
+    const checked = validateExternalServiceUrl(conn.baseUrl);
+    if (!conn.baseUrl || !checked.ok || !checked.normalizedUrl) {
+      return {
+        ok: false,
+        response: c.json(
+          { error: 'Telegram live bridge service is not configured or unavailable.' },
+          503
+        ),
+      };
+    }
+
+    const timeoutMs = Math.max(
+      DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS,
+      await resolveConfiguredBridgeTimeoutMs(c.env, DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS)
+    );
+
+    return {
+      ok: true,
+      account,
+      sessionString,
+      bridgeUrl: checked.normalizedUrl,
+      bridgeSecret: conn.secret,
+      timeoutMs,
+    };
+  }
+
+  app.post('/api/accounts/:id/dialogs', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const id = c.req.param('id');
+    const rawBody = await c.req.json().catch(() => ({}));
+    const parsed = accountDialogsSchema.safeParse(rawBody || {});
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid dialog fetch parameters.' }, 400);
+    }
+
+    const resolved = await resolveLiveAccountSession(c, auth, id, 'account-dialogs');
+    if (!resolved.ok) return resolved.response;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), resolved.timeoutMs);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (resolved.bridgeSecret) {
+        headers['X-Bridge-Secret'] = resolved.bridgeSecret;
+        headers['Authorization'] = `Bearer ${resolved.bridgeSecret}`;
+      }
+
+      const res = await fetch(`${resolved.bridgeUrl}/account/dialogs`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          session_string: resolved.sessionString,
+          limit: parsed.data.limit,
+        }),
+        signal: controller.signal,
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        dialogs?: LiveDialog[];
+        error_code?: string;
+        retry_after?: number;
+        detail?: string;
+        error?: string;
+      };
+
+      if (res.status === 429 || data.error_code === 'FLOOD_WAIT') {
+        return c.json(
+          { error: data.detail || data.error || 'Telegram rate limit active. Please wait and retry.' },
+          429
+        );
+      }
+
+      if (res.status !== 200 || data.ok !== true) {
+        await logToDb(c.env.DB, {
+          level: 'error',
+          category: 'bridge',
+          userId: auth.id,
+          message: `Bridge /account/dialogs failed (HTTP ${res.status})`,
+          meta: { accountId: id, detail: data.detail || data.error || null },
+        });
+        return c.json(
+          { error: data.detail || data.error || `Unable to load live dialogs (HTTP ${res.status}).` },
+          res.status >= 400 && res.status < 600 ? (res.status as 400 | 401 | 500 | 502) : 502
+        );
+      }
+
+      const dialogs: LiveDialog[] = Array.isArray(data.dialogs)
+        ? data.dialogs
+            .filter((d) => d && d.id)
+            .map((d) => ({
+              id: String(d.id),
+              title: String(d.title || d.id),
+              type: d.type === 'channel' || d.type === 'group' ? d.type : 'user',
+              username: typeof d.username === 'string' ? d.username : '',
+              unread_count: Math.max(0, Number(d.unread_count) || 0),
+              last_message: typeof d.last_message === 'string' ? d.last_message : '',
+              last_message_date: typeof d.last_message_date === 'string' ? d.last_message_date : '',
+            }))
+        : [];
+
+      return c.json({ ok: true, dialogs });
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      await logToDb(c.env.DB, {
+        level: 'error',
+        category: 'bridge',
+        userId: auth.id,
+        message: isTimeout ? 'Bridge /account/dialogs timed out' : 'Bridge /account/dialogs error',
+        meta: { accountId: id, isTimeout },
+      });
+      return c.json(
+        {
+          error: isTimeout
+            ? 'Loading live Telegram chats took too long. Please retry.'
+            : 'Unable to reach Telegram live service right now.',
+        },
+        504
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/accounts/:id/messages', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const id = c.req.param('id');
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = accountMessagesSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'A valid chatId is required to load messages.' }, 400);
+    }
+
+    const resolved = await resolveLiveAccountSession(c, auth, id, 'account-messages');
+    if (!resolved.ok) return resolved.response;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), resolved.timeoutMs);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (resolved.bridgeSecret) {
+        headers['X-Bridge-Secret'] = resolved.bridgeSecret;
+        headers['Authorization'] = `Bearer ${resolved.bridgeSecret}`;
+      }
+
+      const res = await fetch(`${resolved.bridgeUrl}/account/messages`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          session_string: resolved.sessionString,
+          chat_id: parsed.data.chatId,
+          limit: parsed.data.limit,
+        }),
+        signal: controller.signal,
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        chat_id?: string;
+        messages?: LiveMessage[];
+        error_code?: string;
+        retry_after?: number;
+        detail?: string;
+        error?: string;
+      };
+
+      if (res.status === 429 || data.error_code === 'FLOOD_WAIT') {
+        return c.json(
+          { error: data.detail || data.error || 'Telegram rate limit active. Please wait and retry.' },
+          429
+        );
+      }
+
+      if (res.status !== 200 || data.ok !== true) {
+        await logToDb(c.env.DB, {
+          level: 'error',
+          category: 'bridge',
+          userId: auth.id,
+          message: `Bridge /account/messages failed (HTTP ${res.status})`,
+          meta: { accountId: id, chatId: parsed.data.chatId, detail: data.detail || data.error || null },
+        });
+        return c.json(
+          { error: data.detail || data.error || `Unable to load chat messages (HTTP ${res.status}).` },
+          res.status >= 400 && res.status < 600 ? (res.status as 400 | 401 | 500 | 502) : 502
+        );
+      }
+
+      const messages: LiveMessage[] = Array.isArray(data.messages)
+        ? data.messages
+            .filter((m) => m && m.id)
+            .map((m) => ({
+              id: String(m.id),
+              sender: String(m.sender || 'Unknown'),
+              is_outgoing: Boolean(m.is_outgoing),
+              text: String(m.text || ''),
+              date: String(m.date || ''),
+            }))
+        : [];
+
+      return c.json({ ok: true, chat_id: parsed.data.chatId, messages });
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      await logToDb(c.env.DB, {
+        level: 'error',
+        category: 'bridge',
+        userId: auth.id,
+        message: isTimeout ? 'Bridge /account/messages timed out' : 'Bridge /account/messages error',
+        meta: { accountId: id, chatId: parsed.data.chatId, isTimeout },
+      });
+      return c.json(
+        {
+          error: isTimeout
+            ? 'Loading live messages took too long. Please retry.'
+            : 'Unable to reach Telegram live service right now.',
+        },
+        504
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  });
+
+  app.post('/api/accounts/:id/send', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const id = c.req.param('id');
+    const rawBody = await c.req.json().catch(() => null);
+    const parsed = accountSendSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return c.json({ error: 'Provide both a target chatId and non-empty message text.' }, 400);
+    }
+
+    const account = await c.env.DB.prepare('SELECT * FROM tg_accounts WHERE id = ? AND user_id = ?')
+      .bind(id, auth.id)
+      .first<Record<string, unknown>>();
+    if (!account) {
+      return c.json({ error: 'Account slot not found.' }, 404);
+    }
+
+    // Support direct Bot API instant sending when a Telegram Bot slot is chosen
+    if (account.account_type === 'bot') {
+      const tokenEnc = String(account.bot_token_enc || '').trim();
+      if (!tokenEnc) {
+        return c.json({ error: 'Bot token is missing. Please reconnect this Telegram Bot.' }, 400);
+      }
+      let botToken = '';
+      try {
+        botToken = await decryptSecret(tokenEnc, c.env);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        const keySource = describeEncryptionSecretSource(c.env);
+        console.error('[account-send] Failed to decrypt stored Bot token', {
+          accountId: id,
+          userId: auth.id,
+          keySource,
+          reason,
+        });
+        return c.json(
+          {
+            error:
+              'Stored Bot credentials could not be decrypted. Please remove and reconnect this Telegram Bot.',
+          },
+          422
+        );
+      }
+
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 10000);
+      try {
+        const res = await fetch(
+          `https://api.telegram.org/bot${encodeURIComponent(botToken)}/sendMessage`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              chat_id: parsed.data.chatId,
+              text: parsed.data.text,
+            }),
+            signal: controller.signal,
+          }
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          description?: string;
+          result?: { message_id?: number; date?: number };
+        };
+        const realMessageId =
+          data.result?.message_id !== undefined && data.result?.message_id !== null
+            ? String(data.result.message_id).trim()
+            : '';
+        if (res.status !== 200 || data.ok !== true || !realMessageId) {
+          return c.json(
+            {
+              error:
+                data.description ||
+                `Telegram Bot API did not confirm delivery (HTTP ${res.status}).`,
+            },
+            res.status >= 400 && res.status < 600 ? (res.status as 400 | 401 | 429 | 502) : 502
+          );
+        }
+
+        await logToDb(c.env.DB, {
+          level: 'info',
+          category: 'dispatch',
+          userId: auth.id,
+          message: 'Instant message sent via Live Web Access (Bot API)',
+          meta: { accountId: id, chatId: parsed.data.chatId, telegramMessageId: realMessageId },
+        });
+        return c.json({
+          ok: true,
+          chat_id: parsed.data.chatId,
+          telegram_message_id: realMessageId,
+          date: data.result?.date ? new Date(data.result.date * 1000).toISOString() : new Date().toISOString(),
+        });
+      } catch (err) {
+        const isTimeout = err instanceof Error && err.name === 'AbortError';
+        return c.json(
+          {
+            error: isTimeout
+              ? 'Telegram Bot API request timed out.'
+              : 'Unable to reach Telegram Bot API right now.',
+          },
+          504
+        );
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+
+    const resolved = await resolveLiveAccountSession(c, auth, id, 'account-send');
+    if (!resolved.ok) return resolved.response;
+
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), resolved.timeoutMs);
+    try {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (resolved.bridgeSecret) {
+        headers['X-Bridge-Secret'] = resolved.bridgeSecret;
+        headers['Authorization'] = `Bearer ${resolved.bridgeSecret}`;
+      }
+
+      const res = await fetch(`${resolved.bridgeUrl}/account/send`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          session_string: resolved.sessionString,
+          chat_id: parsed.data.chatId,
+          text: parsed.data.text,
+        }),
+        signal: controller.signal,
+      });
+
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        chat_id?: string;
+        telegram_message_id?: string | number;
+        message_id?: string | number;
+        date?: string;
+        error_code?: string;
+        retry_after?: number;
+        detail?: string;
+        error?: string;
+      };
+
+      if (res.status === 429 || data.error_code === 'FLOOD_WAIT') {
+        return c.json(
+          { error: data.detail || data.error || 'Telegram rate limit active. Please wait and retry.' },
+          429
+        );
+      }
+
+      const rawMsgId = data.telegram_message_id ?? data.message_id;
+      const realMessageId =
+        rawMsgId !== undefined && rawMsgId !== null ? String(rawMsgId).trim() : '';
+
+      if (res.status !== 200 || data.ok !== true || !realMessageId) {
+        await logToDb(c.env.DB, {
+          level: 'error',
+          category: 'dispatch',
+          userId: auth.id,
+          message: `Bridge /account/send failed (HTTP ${res.status})`,
+          meta: {
+            accountId: id,
+            chatId: parsed.data.chatId,
+            detail: data.detail || data.error || 'Missing telegram_message_id',
+          },
+        });
+        return c.json(
+          {
+            error:
+              data.detail ||
+              data.error ||
+              'Telegram bridge did not confirm delivery with a message ID.',
+          },
+          res.status >= 400 && res.status < 600 ? (res.status as 400 | 401 | 500 | 502) : 502
+        );
+      }
+
+      await logToDb(c.env.DB, {
+        level: 'info',
+        category: 'dispatch',
+        userId: auth.id,
+        message: 'Instant message sent via Live Web Access',
+        meta: {
+          accountId: id,
+          chatId: parsed.data.chatId,
+          telegramMessageId: realMessageId,
+        },
+      });
+
+      return c.json({
+        ok: true,
+        chat_id: parsed.data.chatId,
+        telegram_message_id: realMessageId,
+        date: data.date || new Date().toISOString(),
+      });
+    } catch (err) {
+      const isTimeout = err instanceof Error && err.name === 'AbortError';
+      await logToDb(c.env.DB, {
+        level: 'error',
+        category: 'dispatch',
+        userId: auth.id,
+        message: isTimeout ? 'Bridge /account/send timed out' : 'Bridge /account/send error',
+        meta: { accountId: id, chatId: parsed.data.chatId, isTimeout },
+      });
+      return c.json(
+        {
+          error: isTimeout
+            ? 'Sending the message timed out waiting for Telegram. Please check the chat before retrying.'
+            : 'Unable to reach Telegram live service right now.',
         },
         504
       );

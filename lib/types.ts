@@ -139,6 +139,33 @@ export interface LiveFolderSyncResult {
   message?: string;
 }
 
+export type LiveDialogType = 'group' | 'channel' | 'user';
+
+export interface LiveDialog {
+  id: string;
+  title: string;
+  type: LiveDialogType;
+  username?: string;
+  unread_count: number;
+  last_message: string;
+  last_message_date?: string;
+}
+
+export interface LiveMessage {
+  id: string;
+  sender: string;
+  is_outgoing?: boolean;
+  text: string;
+  date: string;
+}
+
+export interface LiveSendResult {
+  ok: boolean;
+  chat_id: string;
+  telegram_message_id: string;
+  date?: string;
+}
+
 export interface AutopostTask {
   id: string;
   user_id: string;

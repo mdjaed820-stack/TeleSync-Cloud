@@ -11,6 +11,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  MessageSquare,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -38,6 +39,7 @@ interface AccountsSectionProps {
   user: UserProfile;
   accounts: TgAccountPublic[];
   onRefresh: () => Promise<void>;
+  onOpenLiveInbox?: (accountId: string) => void;
 }
 
 interface FeedbackState {
@@ -52,6 +54,7 @@ export default function AccountsSection({
   user,
   accounts,
   onRefresh,
+  onOpenLiveInbox,
 }: AccountsSectionProps) {
   const [accountType, setAccountType] = useState<AccountType>('bot');
   const [label, setLabel] = useState('');
@@ -896,6 +899,16 @@ export default function AccountsSection({
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      {onOpenLiveInbox && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenLiveInbox(acc.id)}
+                          className="px-3 py-2 min-h-[40px] rounded-xl border border-cyan-400/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-xs font-semibold text-cyan-100 flex items-center gap-1.5 transition-colors active:scale-[0.98] whitespace-nowrap"
+                        >
+                          <MessageSquare className="w-3.5 h-3.5 text-cyan-300" />
+                          Live Inbox
+                        </button>
+                      )}
                       {acc.account_type === 'mtproto' && (
                         <button
                           type="button"

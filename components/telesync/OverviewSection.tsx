@@ -29,6 +29,7 @@ import {
 export type NavSectionId =
   | 'overview'
   | 'accounts'
+  | 'inbox'
   | 'tasks'
   | 'templates'
   | 'logs'

@@ -119,7 +119,7 @@ export default function TasksSection({
   const [activeDays, setActiveDays] = useState<WeekdayKey[]>([...ALL_WEEKDAYS]);
 
   const [floodWaitPause, setFloodWaitPause] = useState(true);
-  const [sandboxMode, setSandboxMode] = useState(true);
+  const [sandboxMode, setSandboxMode] = useState(false);
   const [groupChatId, setGroupChatId] = useState('');
   const [groupTitle, setGroupTitle] = useState('');
   const [groups, setGroups] = useState<Array<{ chatId: string; title: string }>>([
@@ -258,7 +258,7 @@ export default function TasksSection({
     setScheduleTimezone(task.schedule_timezone || 'Asia/Dhaka');
     setActiveDays(task.active_days?.length ? task.active_days : [...ALL_WEEKDAYS]);
     setFloodWaitPause(task.flood_wait_pause === 1);
-    setSandboxMode(task.sandbox_mode === 1);
+    setSandboxMode(false);
     setGroups(task.groups.map((g) => ({ chatId: g.chat_id, title: g.title })));
     onOpenCreateModal();
   }
@@ -747,7 +747,6 @@ export default function TasksSection({
                             ? `Daily at ${formatTime12h(task.daily_time)}`
                             : `Every ${formatIntervalLabel(task.interval_minutes)}`}{' '}
                           · Anti-Ban {task.anti_ban_min_sec}–{task.anti_ban_max_sec}s
-                          {task.sandbox_mode === 1 ? ' · Safe Dry-Run' : ''}
                         </p>
 
                         <p className="text-xs text-zinc-400 flex flex-wrap items-center gap-1.5 tabular-nums">
@@ -1705,18 +1704,6 @@ export default function TasksSection({
                       <span>
                         <strong className="text-zinc-200">Auto-Pause on Flood-Wait</strong> —
                         pause schedule cleanly if Telegram requests a cooldown
-                      </span>
-                    </label>
-                    <label className="flex items-start gap-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={sandboxMode}
-                        onChange={(e) => setSandboxMode(e.target.checked)}
-                        className="mt-0.5 h-4 w-4 rounded border-white/15 bg-[#0b0c12] text-indigo-500"
-                      />
-                      <span>
-                        <strong className="text-zinc-200">Safe Dry-Run Mode</strong> — verify
-                        Spintax, Quiet Hours, and group health safely without public posting
                       </span>
                     </label>
                   </div>

@@ -10,6 +10,7 @@ import {
   FileText,
   KeyRound,
   LayoutDashboard,
+  MessageSquare,
   Plus,
   Repeat,
   ScrollText,
@@ -24,6 +25,7 @@ export type PulseVariant = 'active' | 'quiet' | 'paused' | 'warning' | 'danger';
 export type CommandNavTarget =
   | 'overview'
   | 'accounts'
+  | 'inbox'
   | 'tasks'
   | 'templates'
   | 'logs'
@@ -405,6 +407,17 @@ export function QuickCommandBar({
         icon: KeyRound,
         run: () => {
           onNavigate('accounts');
+          handleClose();
+        },
+      },
+      {
+        id: 'nav-inbox',
+        group: 'Navigation',
+        label: 'Live Inbox / Web Access',
+        meta: 'Live chats & sender',
+        icon: MessageSquare,
+        run: () => {
+          onNavigate('inbox');
           handleClose();
         },
       },

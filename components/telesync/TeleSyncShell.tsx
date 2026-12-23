@@ -10,6 +10,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
@@ -35,6 +36,7 @@ import AccountsSection from './AccountsSection';
 import AdminSection from './AdminSection';
 import AuthView from './AuthView';
 import BillingSection from './BillingSection';
+import LiveInboxSection from './LiveInboxSection';
 import LogsSection from './LogsSection';
 import {
   ObsidianSkeleton,
@@ -54,6 +56,7 @@ interface NavItem {
 const NAV_ITEMS: NavItem[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
   { id: 'accounts', label: 'Accounts', icon: KeyRound },
+  { id: 'inbox', label: 'Live Inbox', icon: MessageSquare },
   { id: 'tasks', label: 'Auto-Post Tasks', icon: Repeat },
   { id: 'templates', label: 'Templates', icon: FileText },
   { id: 'logs', label: 'Live Logs', icon: ScrollText },
@@ -69,6 +72,10 @@ const SECTION_META: Record<NavSectionId, { title: string; subtitle: string }> = 
   accounts: {
     title: 'Accounts',
     subtitle: 'Connect Telegram Bots or sign in with Phone Number + OTP in seconds',
+  },
+  inbox: {
+    title: 'Live Inbox / Web Access',
+    subtitle: 'Browse live Telegram groups & channels, read recent messages, and send instant posts',
   },
   tasks: {
     title: 'Auto-Post Tasks',
@@ -88,7 +95,7 @@ const SECTION_META: Record<NavSectionId, { title: string; subtitle: string }> = 
   },
   admin: {
     title: 'Admin Panel',
-    subtitle: 'Platform health, user quotas, server connection, and bridge code',
+    subtitle: 'Platform health, user quotas, server connection, and payment gateway settings',
   },
 };
 
@@ -121,6 +128,7 @@ export default function TeleSyncShell() {
 
   const [openCreateTaskModal, setOpenCreateTaskModal] = useState(false);
   const [prefillTemplate, setPrefillTemplate] = useState<PostTemplate | null>(null);
+  const [inboxAccountId, setInboxAccountId] = useState<string | null>(null);
 
   const [usage, setUsage] = useState({
     accounts: 0,
@@ -701,6 +709,19 @@ export default function TeleSyncShell() {
                   user={user}
                   accounts={accounts}
                   onRefresh={() => refreshWorkspace(token)}
+                  onOpenLiveInbox={(accountId) => {
+                    setInboxAccountId(accountId);
+                    setActiveNav('inbox');
+                  }}
+                />
+              )}
+
+              {activeNav === 'inbox' && (
+                <LiveInboxSection
+                  token={activeTokenStr}
+                  accounts={accounts}
+                  initialAccountId={inboxAccountId}
+                  onNavigateAccounts={() => setActiveNav('accounts')}
                 />
               )}
 

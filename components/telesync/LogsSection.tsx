@@ -38,8 +38,22 @@ export default function LogsSection({ logs, refreshing, onRefresh }: LogsSection
     );
   });
 
-  function renderStatus(status: PostLog['status']) {
-    if (status === 'sent') {
+  function isRealTelegramMessageId(msgId?: string | null): boolean {
+    if (!msgId) return false;
+    const trimmed = msgId.trim();
+    return Boolean(trimmed && !trimmed.startsWith('sbx_') && !trimmed.startsWith('ps_'));
+  }
+
+  function renderStatus(log: PostLog) {
+    if (log.status === 'sent') {
+      if (!isRealTelegramMessageId(log.telegram_message_id)) {
+        return (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-500/25 bg-zinc-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-zinc-300 whitespace-nowrap">
+            <Clock className="w-3 h-3" />
+            Legacy Dry-Run
+          </span>
+        );
+      }
       return (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 whitespace-nowrap">
           <CheckCircle2 className="w-3 h-3" />
@@ -47,7 +61,7 @@ export default function LogsSection({ logs, refreshing, onRefresh }: LogsSection
         </span>
       );
     }
-    if (status === 'skipped') {
+    if (log.status === 'skipped') {
       return (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-indigo-500/25 bg-indigo-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-300 whitespace-nowrap">
           <Clock className="w-3 h-3" />
@@ -55,11 +69,11 @@ export default function LogsSection({ logs, refreshing, onRefresh }: LogsSection
         </span>
       );
     }
-    if (status === 'flood_wait') {
+    if (log.status === 'flood_wait') {
       return (
         <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/25 bg-amber-500/10 px-2.5 py-0.5 text-[11px] font-semibold text-amber-300 whitespace-nowrap">
           <AlertTriangle className="w-3 h-3" />
-          Pending
+          Flood-Wait
         </span>
       );
     }
@@ -172,11 +186,20 @@ export default function LogsSection({ logs, refreshing, onRefresh }: LogsSection
                             })}
                           </span>
                         </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap">{renderStatus(log.status)}</td>
+                        <td className="py-3.5 px-4 whitespace-nowrap">
+                          <div className="space-y-1">
+                            {renderStatus(log)}
+                            {isRealTelegramMessageId(log.telegram_message_id) && (
+                              <span className="block text-[10px] font-mono text-emerald-400/80">
+                                Msg #{log.telegram_message_id}
+                              </span>
+                            )}
+                          </div>
+                        </td>
                         <td className="py-3.5 px-4">
                           <p className="font-semibold text-white">{log.task_name}</p>
                           <p className="text-zinc-400 font-mono text-[11px]">
-                            {log.target_title} ·{' '}
+                            {log.target_title} ({log.target_chat_id}) ·{' '}
                             {log.dispatch_mode === 'forward' ? 'Forward' : 'Copy'}
                           </p>
                         </td>
@@ -185,7 +208,7 @@ export default function LogsSection({ logs, refreshing, onRefresh }: LogsSection
                             {log.rendered_preview || 'Scheduled message'}
                           </p>
                           {log.error_message && (
-                            <p className="text-rose-300 text-[11px] truncate mt-0.5">
+                            <p className="text-rose-300 text-[11px] truncate mt-0.5" title={log.error_message}>
                               {log.error_message}
                             </p>
                           )}
@@ -204,13 +227,19 @@ export default function LogsSection({ logs, refreshing, onRefresh }: LogsSection
                 {filteredLogs.map((log) => (
                   <div key={log.id} className="p-4 space-y-1.5">
                     <div className="flex items-center justify-between gap-2 text-xs">
-                      {renderStatus(log.status)}
+                      {renderStatus(log)}
                       <span className="text-[11px] font-mono tabular-nums text-zinc-400">
                         {formatRelativeTime(log.created_at)} · +{log.anti_ban_delay_sec}s
                       </span>
                     </div>
                     <p className="text-sm font-semibold text-white">
                       {log.task_name} → {log.target_title}
+                    </p>
+                    <p className="text-[11px] font-mono text-zinc-400">
+                      Chat {log.target_chat_id}
+                      {isRealTelegramMessageId(log.telegram_message_id)
+                        ? ` · Msg #${log.telegram_message_id}`
+                        : ''}
                     </p>
                     <p className="text-xs text-zinc-400 line-clamp-2">{log.rendered_preview}</p>
                     {log.error_message && (

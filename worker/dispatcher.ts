@@ -78,6 +78,7 @@ export interface DispatchOutcome {
   skippedQuietHours?: boolean;
   floodWaitTriggered: boolean;
   logsCreated: number;
+  lastError?: string | null;
 }
 
 export interface CronDispatchSummary {
@@ -158,7 +159,12 @@ export async function resolveBridgeConnection(
   const baseUrl = (env.BRIDGE_URL || env.MTPROTO_BRIDGE_URL || DEFAULT_BRIDGE_URL)
     .trim()
     .replace(/\/+$/, '');
-  const secret = (env.BRIDGE_SECRET || env.MTPROTO_BRIDGE_SECRET || '').trim();
+  const secret = (
+    env.BRIDGE_SECRET ||
+    env.MASTER_BRIDGE_SECRET ||
+    env.MTPROTO_BRIDGE_SECRET ||
+    ''
+  ).trim();
   const timeoutMs = Math.max(
     500,
     Math.min(MAX_BRIDGE_TIMEOUT_MS, Number(env.MTPROTO_BRIDGE_TIMEOUT_MS) || DEFAULT_BRIDGE_DISPATCH_TIMEOUT_MS)
@@ -418,11 +424,24 @@ async function callTelegramBotApi(
       parameters?: { retry_after?: number };
     };
 
-    if (res.ok && data.ok) {
+    if (res.status === 200 && data.ok === true) {
+      const realMessageId =
+        data.result?.message_id !== undefined && data.result?.message_id !== null
+          ? String(data.result.message_id).trim()
+          : '';
+      if (!realMessageId) {
+        return {
+          ok: false,
+          status: 'failed',
+          messageId: null,
+          errorCode: 'MISSING_MESSAGE_ID',
+          errorMessage: 'Telegram Bot API returned 200 OK without a valid telegram_message_id.',
+        };
+      }
       return {
         ok: true,
         status: 'sent',
-        messageId: data.result?.message_id ? String(data.result.message_id) : null,
+        messageId: realMessageId,
         errorCode: null,
         errorMessage: null,
       };
@@ -507,23 +526,53 @@ async function callMtprotoBridge(
 
     const data = (await res.json().catch(() => ({}))) as {
       ok?: boolean;
+      telegram_message_id?: string | number;
       message_id?: string | number;
       error_code?: string;
       error?: string;
+      detail?: string;
       retry_after?: number;
     };
 
-    if (res.ok && data.ok !== false) {
+    if (res.status === 200 && data.ok === true) {
+      const rawMsgId = data.telegram_message_id ?? data.message_id;
+      const realMessageId =
+        rawMsgId !== undefined && rawMsgId !== null ? String(rawMsgId).trim() : '';
+
+      if (!realMessageId || realMessageId.startsWith('sbx_') || realMessageId.startsWith('ps_')) {
+        await logToDb(db, {
+          level: 'error',
+          category: 'dispatch',
+          message: 'Bridge /dispatch returned 200 OK without a valid telegram_message_id',
+          meta: { targetChatId: payload.target_chat_id, mode: payload.mode },
+        });
+        return {
+          ok: false,
+          status: 'failed',
+          messageId: null,
+          errorCode: 'MISSING_MESSAGE_ID',
+          errorMessage:
+            data.error ||
+            data.detail ||
+            'Delivery bridge did not return a confirmed telegram_message_id.',
+        };
+      }
+
       await logToDb(db, {
         level: 'info',
         category: 'dispatch',
         message: 'Bridge /dispatch delivered message',
-        meta: { targetChatId: payload.target_chat_id, mode: payload.mode, httpStatus: res.status },
+        meta: {
+          targetChatId: payload.target_chat_id,
+          telegramMessageId: realMessageId,
+          mode: payload.mode,
+          httpStatus: res.status,
+        },
       });
       return {
         ok: true,
         status: 'sent',
-        messageId: data.message_id ? String(data.message_id) : `ps_${Date.now()}`,
+        messageId: realMessageId,
         errorCode: null,
         errorMessage: null,
       };
@@ -565,7 +614,7 @@ async function callMtprotoBridge(
       status: 'failed',
       messageId: null,
       errorCode: data.error_code || `RELAY_${res.status}`,
-      errorMessage: data.error || `Delivery relay returned HTTP ${res.status}`,
+      errorMessage: data.error || data.detail || `Delivery relay returned HTTP ${res.status}`,
     };
   } catch (err) {
     const isAbort = err instanceof Error && err.name === 'AbortError';
@@ -641,7 +690,7 @@ export async function dispatchSingleTask(
             'schedule',
             'Quiet Hours Schedule',
             task.mode,
-            task.sandbox_mode === 1 ? 'sandbox' : account.account_type === 'bot' ? 'bot_api' : 'mtproto_bridge',
+            account.account_type === 'bot' ? 'bot_api' : 'mtproto_bridge',
             'skipped',
             windowCheck.reason,
             0,
@@ -729,32 +778,42 @@ export async function dispatchSingleTask(
   let decryptedSession: string | null = null;
   let credentialDecryptError: string | null = null;
 
-  if (task.sandbox_mode !== 1) {
-    try {
-      if (account.account_type === 'bot' && account.bot_token_enc) {
-        decryptedBotToken = await decryptSecret(account.bot_token_enc, env);
-      } else if (account.account_type === 'mtproto') {
-        if (account.api_hash_enc) {
-          decryptedApiHash = await decryptSecret(account.api_hash_enc, env);
-        }
-        if (account.session_string_enc) {
-          decryptedSession = await decryptSecret(account.session_string_enc, env);
-        }
+  try {
+    if (account.account_type === 'bot' && account.bot_token_enc) {
+      decryptedBotToken = await decryptSecret(account.bot_token_enc, env);
+    } else if (account.account_type === 'mtproto') {
+      if (account.api_hash_enc) {
+        decryptedApiHash = await decryptSecret(account.api_hash_enc, env);
       }
-    } catch (err) {
-      const reason = err instanceof Error ? err.message : String(err);
-      const keySource = describeEncryptionSecretSource(env);
-      console.error('[dispatcher] Failed to decrypt stored Telegram credentials', {
-        taskId: task.id,
-        accountId: account.id,
-        accountType: account.account_type,
-        keySource,
-        reason,
-      });
-      credentialDecryptError =
-        'Stored credentials for this Telegram account could not be decrypted. Please remove and reconnect this account in the Accounts tab.';
-      lastError = credentialDecryptError;
+      if (account.session_string_enc) {
+        decryptedSession = await decryptSecret(account.session_string_enc, env);
+      }
     }
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    const keySource = describeEncryptionSecretSource(env);
+    console.error('[dispatcher] Failed to decrypt stored Telegram credentials', {
+      taskId: task.id,
+      accountId: account.id,
+      accountType: account.account_type,
+      keySource,
+      reason,
+    });
+    credentialDecryptError =
+      'Stored credentials for this Telegram account could not be decrypted. Please remove and reconnect this account in the Accounts tab.';
+    lastError = credentialDecryptError;
+  }
+
+  if (
+    !credentialDecryptError &&
+    account.account_type === 'mtproto' &&
+    decryptedSession &&
+    decryptedSession.startsWith('preview_session_')
+  ) {
+    credentialDecryptError =
+      'This account uses an unverified preview session. Please remove and reconnect it with Phone + OTP.';
+    decryptedSession = null;
+    lastError = credentialDecryptError;
   }
 
   for (const group of groups) {
@@ -765,24 +824,16 @@ export async function dispatchSingleTask(
       `[${task.mode === 'forward' ? 'Forwarded' : 'Copied'} from ${task.source_ref}]`;
     const rendered = task.spintax_enabled === 1 ? expandSpintax(baseText) : baseText;
 
-    let transport: TransportType =
-      task.sandbox_mode === 1
-        ? 'sandbox'
-        : account.account_type === 'bot'
-          ? 'bot_api'
-          : 'mtproto_bridge';
+    const transport: TransportType =
+      account.account_type === 'bot' ? 'bot_api' : 'mtproto_bridge';
 
-    let status: LogStatus = 'sent';
+    let status: LogStatus = 'failed';
     let messageId: string | null = null;
     let errorCode: string | null = null;
     let errorMessage: string | null = null;
     let retryAfterSec: number | undefined;
 
-    if (task.sandbox_mode === 1) {
-      transport = 'sandbox';
-      status = 'sent';
-      messageId = `sbx_${Math.floor(100000 + Math.random() * 899999)}`;
-    } else if (account.account_type === 'bot') {
+    if (account.account_type === 'bot') {
       if (!decryptedBotToken) {
         status = 'failed';
         errorCode = credentialDecryptError ? 'CREDENTIAL_DECRYPT_ERROR' : 'CREDENTIAL_ERROR';
@@ -795,8 +846,8 @@ export async function dispatchSingleTask(
           rendered,
           buttons
         );
-        status = res.status;
-        messageId = res.messageId;
+        status = res.ok && res.messageId ? 'sent' : res.status === 'flood_wait' ? 'flood_wait' : 'failed';
+        messageId = status === 'sent' ? res.messageId : null;
         errorCode = res.errorCode;
         errorMessage = res.errorMessage;
         retryAfterSec = res.retryAfterSec;
@@ -824,8 +875,8 @@ export async function dispatchSingleTask(
         buttons,
         anti_ban_delay_sec: delaySec,
       });
-      status = res.status;
-      messageId = res.messageId;
+      status = res.ok && res.messageId ? 'sent' : res.status === 'flood_wait' ? 'flood_wait' : 'failed';
+      messageId = status === 'sent' ? res.messageId : null;
       errorCode = res.errorCode;
       errorMessage = res.errorMessage;
       retryAfterSec = res.retryAfterSec;
@@ -944,6 +995,7 @@ export async function dispatchSingleTask(
     failed,
     floodWaitTriggered,
     logsCreated,
+    lastError,
   };
 }
 
@@ -1034,7 +1086,7 @@ export async function runScheduledCronDispatch(
         nextStatus,
         executedAt,
         nextIso,
-        outcome.floodWaitTriggered ? 'Cooldown triggered' : null,
+        outcome.lastError ?? (outcome.floodWaitTriggered ? 'Cooldown triggered' : null),
         executedAt,
         sched.task_id
       )
