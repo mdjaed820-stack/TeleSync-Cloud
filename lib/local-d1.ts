@@ -513,6 +513,10 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
   if (sql === 'SELECT * FROM autopost_tasks ORDER BY updated_at DESC LIMIT 40') {
     return sortByDesc(store.autopost_tasks, 'updated_at').slice(0, 40);
   }
+  if (sql === 'SELECT id, status, name FROM autopost_tasks WHERE id = ?') {
+    const t = store.autopost_tasks.find((x) => x.id === params[0]);
+    return t ? [{ id: t.id, status: t.status, name: t.name }] : [];
+  }
   if (
     sql ===
     "SELECT id FROM autopost_tasks WHERE status = 'active' AND next_run_at <= ? ORDER BY next_run_at ASC LIMIT ?"
@@ -635,6 +639,7 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
       active_days_json,
       flood_wait_pause,
       sandbox_mode,
+      next_run_at,
       updated_at,
       id,
       user_id,
@@ -662,6 +667,7 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
       t.active_days_json = active_days_json;
       t.flood_wait_pause = Number(flood_wait_pause);
       t.sandbox_mode = Number(sandbox_mode);
+      t.next_run_at = next_run_at;
       t.updated_at = updated_at;
     }
     return [];
@@ -985,7 +991,17 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
     return [];
   }
 
-  // --- SCHEDULES (SHARED 1-MIN CRON) ---
+  // --- SCHEDULES (SHARED */5 CRON) ---
+  if (sql.includes("FROM schedules WHERE status = 'active' AND next_run_at <= ?")) {
+    const cutoffSqlite = String(params[0] || '');
+    const limit = Number(params[1] ?? 25);
+    return sortByAsc(
+      store.schedules.filter(
+        (s) => s.status === 'active' && String(s.next_run_at || '') <= cutoffSqlite
+      ),
+      'next_run_at'
+    ).slice(0, Number.isFinite(limit) && limit > 0 ? limit : 25);
+  }
   if (sql.includes("FROM schedules WHERE status = 'active' AND next_run_at <= datetime('now')")) {
     const pad = (n: number) => String(n).padStart(2, '0');
     const d = new Date();

@@ -5,7 +5,7 @@ import {
   generateId,
 } from '../lib/crypto';
 import { logToDb } from '../lib/logger';
-import { computeNextRunAt, runDbBatch, toSqliteUtc } from '../lib/scheduler';
+import { computeCronSlot, computeNextRunAt, runDbBatch, toSqliteUtc } from '../lib/scheduler';
 import {
   ALL_WEEKDAYS,
   computeAntiBanDelaySec,
@@ -150,7 +150,7 @@ export function parseActiveDaysJson(raw?: string | null): WeekdayKey[] {
 }
 
 const DEFAULT_BRIDGE_URL = 'https://bridge-five-blue.vercel.app';
-export const DEFAULT_BRIDGE_DISPATCH_TIMEOUT_MS = 3000;
+export const DEFAULT_BRIDGE_DISPATCH_TIMEOUT_MS = 12000;
 export const DEFAULT_BRIDGE_INTERACTIVE_TIMEOUT_MS = 15000;
 export const MAX_BRIDGE_TIMEOUT_MS = 15000;
 
@@ -1007,29 +1007,101 @@ export async function dispatchSingleTask(
 }
 
 /**
- * Single shared 1-minute Cloudflare Cron Trigger for all users.
- * Queries ONLY due jobs via composite index (`idx_schedules_due`).
- * Exits immediately in <2ms on idle ticks without pinging keep-alive.
- * Batch-updates `next_run_at` across all executed jobs with `env.DB.batch([...])`.
+ * Shared Cloudflare Cron Trigger (`*/5 * * * *`) for all users.
+ * Queries due jobs via composite indexes on `schedules` and `autopost_tasks`
+ * (automatically backfilling any active tasks missing a `schedules` row),
+ * applies a 45s grace window + minute-anchored next_run_at so 5-minute tasks
+ * never miss a tick due to HTTP latency drift, and isolates per-task errors.
  */
 export async function runScheduledCronDispatch(
   env: WorkerBindings,
-  cronExpression = '* * * * *'
+  cronExpression = '*/5 * * * *'
 ): Promise<CronDispatchSummary> {
-  const executedAt = new Date().toISOString();
-  const nowSqlite = toSqliteUtc();
+  const tickStartMs = Date.now();
+  const tickStartDate = new Date(tickStartMs);
+  const tickMinuteAnchor = new Date(Math.floor(tickStartMs / 60_000) * 60_000);
+  const executedAt = tickStartDate.toISOString();
+  const nowSqlite = toSqliteUtc(tickStartDate);
 
-  // ONE fast indexed query for due jobs across all users (shared cron slots)
-  const dueRes = await env.DB.prepare(
-    `SELECT * FROM schedules
-     WHERE status = 'active' AND next_run_at <= datetime('now')
-     ORDER BY next_run_at ASC
-     LIMIT ?`
-  )
-    .bind(25)
-    .all<ScheduleRow>();
+  // 45-second grace window prevents 5-minute tasks from skipping a */5 tick
+  // when a previous run finished a few seconds after the minute boundary.
+  const dueCutoffDate = new Date(tickStartMs + 45_000);
+  const dueCutoffSqlite = toSqliteUtc(dueCutoffDate);
+  const dueCutoffIso = dueCutoffDate.toISOString();
 
-  const dueSchedules = dueRes.results || [];
+  const [dueSchedRes, dueTaskRes] = await Promise.all([
+    env.DB.prepare(
+      `SELECT * FROM schedules
+       WHERE status = 'active' AND next_run_at <= ?
+       ORDER BY next_run_at ASC
+       LIMIT ?`
+    )
+      .bind(dueCutoffSqlite, 25)
+      .all<ScheduleRow>(),
+    env.DB.prepare(
+      `SELECT id FROM autopost_tasks
+       WHERE status = 'active' AND next_run_at <= ?
+       ORDER BY next_run_at ASC
+       LIMIT ?`
+    )
+      .bind(dueCutoffIso, 25)
+      .all<{ id: string }>(),
+  ]);
+
+  const dueSchedules: ScheduleRow[] = [...(dueSchedRes.results || [])];
+  const seenTaskIds = new Set(dueSchedules.map((s) => s.task_id));
+
+  // Self-heal any active autopost_tasks due now that are missing a synced schedules row
+  for (const row of dueTaskRes.results || []) {
+    if (!row?.id || seenTaskIds.has(row.id) || dueSchedules.length >= 25) continue;
+
+    const existingSched = await env.DB.prepare('SELECT * FROM schedules WHERE task_id = ?')
+      .bind(row.id)
+      .first<ScheduleRow>();
+
+    if (existingSched) {
+      // If schedule row exists and is already active for a future time (e.g. daily_time), respect it.
+      if (existingSched.status === 'active' && existingSched.next_run_at > dueCutoffSqlite) {
+        continue;
+      }
+      // Re-sync drifted schedule row if autopost_tasks is active and due
+      dueSchedules.push({
+        ...existingSched,
+        status: 'active',
+        next_run_at: nowSqlite,
+      });
+      seenTaskIds.add(row.id);
+      continue;
+    }
+
+    const taskRow = await env.DB.prepare('SELECT * FROM autopost_tasks WHERE id = ?')
+      .bind(row.id)
+      .first<TaskDbRow>();
+    if (!taskRow || taskRow.status !== 'active') continue;
+
+    const intervalMinutes = Math.max(1, Number(taskRow.interval_minutes || 15));
+    const timezone = taskRow.schedule_timezone || 'UTC';
+    const synthesized: ScheduleRow = {
+      id: generateId('sch'),
+      task_id: taskRow.id,
+      user_id: taskRow.user_id,
+      schedule_type: 'interval',
+      interval_minutes: intervalMinutes,
+      daily_time: null,
+      timezone,
+      cron_slot: computeCronSlot({
+        scheduleType: 'interval',
+        intervalMinutes,
+        timezone,
+      }),
+      status: 'active',
+      next_run_at: nowSqlite,
+      last_run_at: null,
+      updated_at: nowSqlite,
+    };
+    dueSchedules.push(synthesized);
+    seenTaskIds.add(row.id);
+  }
 
   // Idle tick fast exit (<2ms): do NOT ping keep-alive or read extra settings
   if (dueSchedules.length === 0) {
@@ -1064,23 +1136,115 @@ export async function runScheduledCronDispatch(
   let floodWaits = 0;
 
   for (const sched of dueSchedules) {
-    const outcome = await dispatchSingleTask(env, sched.task_id);
+    const taskCheck = await env.DB.prepare('SELECT id, status, name FROM autopost_tasks WHERE id = ?')
+      .bind(sched.task_id)
+      .first<{ id: string; status: string; name: string }>();
+
+    if (!taskCheck) {
+      // Remove orphaned schedule so it never blocks or crashes future cron ticks
+      batchUpdates.push(
+        env.DB.prepare('DELETE FROM schedules WHERE task_id = ?').bind(sched.task_id)
+      );
+      continue;
+    }
+
+    if (taskCheck.status !== 'active') {
+      batchUpdates.push(
+        env.DB.prepare('UPDATE schedules SET status = ?, next_run_at = ?, updated_at = ? WHERE task_id = ?')
+          .bind(taskCheck.status, sched.next_run_at, nowSqlite, sched.task_id)
+      );
+      continue;
+    }
+
+    let outcome: DispatchOutcome;
+    try {
+      outcome = await dispatchSingleTask(env, sched.task_id);
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : String(err);
+      console.error('[cron] dispatchSingleTask failed for task', {
+        taskId: sched.task_id,
+        error: errMsg,
+      });
+      outcome = {
+        taskId: sched.task_id,
+        taskName: taskCheck.name || sched.task_id,
+        attempted: 0,
+        sent: 0,
+        failed: 1,
+        floodWaitTriggered: false,
+        logsCreated: 0,
+        lastError: errMsg,
+      };
+    }
+
     outcomes.push(outcome);
     totalSent += outcome.sent;
     totalFailed += outcome.failed;
     if (outcome.floodWaitTriggered) floodWaits += 1;
 
-    const nextDate = computeNextRunAt({
-      scheduleType: sched.schedule_type || 'interval',
-      intervalMinutes: sched.interval_minutes || 15,
+    const scheduleType = sched.schedule_type || 'interval';
+    const intervalMinutes = Math.max(1, Number(sched.interval_minutes || 15));
+    const timezone = sched.timezone || 'UTC';
+    const cronSlot =
+      sched.cron_slot ||
+      computeCronSlot({
+        scheduleType,
+        intervalMinutes,
+        dailyTime: sched.daily_time,
+        timezone,
+      });
+
+    // Anchor interval schedules to the cron tick minute boundary (e.g. 12:05:00 + 5m = 12:10:00)
+    // so HTTP dispatch latency never pushes a 5-minute task past the next */5 trigger.
+    let nextDate = computeNextRunAt({
+      scheduleType,
+      intervalMinutes,
       dailyTime: sched.daily_time,
-      timezone: sched.timezone || 'UTC',
-      fromDate: new Date(),
+      timezone,
+      fromDate: scheduleType === 'daily_time' ? tickStartDate : tickMinuteAnchor,
     });
+    if (nextDate.getTime() <= Date.now() + 15_000) {
+      nextDate = computeNextRunAt({
+        scheduleType,
+        intervalMinutes,
+        dailyTime: sched.daily_time,
+        timezone,
+        fromDate: new Date(),
+      });
+    }
+
     const nextSqlite = toSqliteUtc(nextDate);
     const nextIso = nextDate.toISOString();
-    const nextStatus = outcome.floodWaitTriggered ? 'flood_wait' : sched.status;
+    const nextStatus = outcome.floodWaitTriggered ? 'flood_wait' : 'active';
 
+    batchUpdates.push(
+      env.DB.prepare(
+        `INSERT INTO schedules (
+          id, task_id, user_id, schedule_type, interval_minutes, daily_time, timezone, cron_slot, status, next_run_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(task_id) DO UPDATE SET
+          schedule_type = excluded.schedule_type,
+          interval_minutes = excluded.interval_minutes,
+          daily_time = excluded.daily_time,
+          timezone = excluded.timezone,
+          cron_slot = excluded.cron_slot,
+          status = excluded.status,
+          next_run_at = excluded.next_run_at,
+          updated_at = excluded.updated_at`
+      ).bind(
+        sched.id || generateId('sch'),
+        sched.task_id,
+        sched.user_id,
+        scheduleType,
+        intervalMinutes,
+        sched.daily_time ?? null,
+        timezone,
+        cronSlot,
+        nextStatus,
+        nextSqlite,
+        nowSqlite
+      )
+    );
     batchUpdates.push(
       env.DB.prepare(
         'UPDATE schedules SET status = ?, next_run_at = ?, last_run_at = ?, updated_at = ? WHERE task_id = ?'
@@ -1107,10 +1271,10 @@ export async function runScheduledCronDispatch(
   await logToDb(env.DB, {
     level: totalFailed > 0 || floodWaits > 0 ? 'warn' : 'info',
     category: 'cron',
-    message: `Shared cron dispatched ${dueSchedules.length} due job(s) (${totalSent} sent, ${totalFailed} failed, ${floodWaits} flood waits)`,
+    message: `Shared cron dispatched ${outcomes.length} due job(s) (${totalSent} sent, ${totalFailed} failed, ${floodWaits} flood waits)`,
     meta: {
       cron: cronExpression,
-      dueTasksFound: dueSchedules.length,
+      dueTasksFound: outcomes.length,
       slots: [...new Set(dueSchedules.map((s) => s.cron_slot))],
       totalSent,
       totalFailed,
@@ -1121,7 +1285,7 @@ export async function runScheduledCronDispatch(
   return {
     cron: cronExpression,
     executedAt,
-    dueTasksFound: dueSchedules.length,
+    dueTasksFound: outcomes.length,
     totalSent,
     totalFailed,
     floodWaits,

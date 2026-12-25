@@ -3156,6 +3156,7 @@ export function createHonoApp() {
       dailyTime,
       timezone,
     });
+    const nextRun = nextRunDate.toISOString();
     const nextRunSqlite = toSqliteUtc(nextRunDate);
 
     await runDbBatch(c.env.DB, [
@@ -3164,7 +3165,7 @@ export function createHonoApp() {
          mode = ?, message_template = ?, media_type = ?, media_url = ?, buttons_json = ?,
          spintax_enabled = ?, interval_minutes = ?, anti_ban_min_sec = ?, anti_ban_max_sec = ?,
          quiet_hours_enabled = ?, active_start_time = ?, active_end_time = ?, schedule_timezone = ?,
-         active_days_json = ?, flood_wait_pause = ?, sandbox_mode = ?, updated_at = ? WHERE id = ? AND user_id = ?`
+         active_days_json = ?, flood_wait_pause = ?, sandbox_mode = ?, next_run_at = ?, updated_at = ? WHERE id = ? AND user_id = ?`
       ).bind(
         data.templateId ?? null,
         data.name,
@@ -3187,6 +3188,7 @@ export function createHonoApp() {
         JSON.stringify(data.activeDays.length ? data.activeDays : ALL_WEEKDAYS),
         data.floodWaitPause ? 1 : 0,
         data.sandboxMode ? 1 : 0,
+        nextRun,
         now,
         id,
         auth.id
@@ -3252,11 +3254,25 @@ export function createHonoApp() {
     const existingSchedule = await c.env.DB.prepare('SELECT * FROM schedules WHERE task_id = ?')
       .bind(id)
       .first<ScheduleRow>();
+    const toggleScheduleType: ScheduleType = existingSchedule?.schedule_type || 'interval';
+    const toggleIntervalMinutes =
+      existingSchedule?.interval_minutes || Math.max(1, Number(task.interval_minutes || 15));
+    const toggleDailyTime = existingSchedule?.daily_time ?? null;
+    const toggleTimezone =
+      existingSchedule?.timezone || normalizeTimezone(String(task.schedule_timezone || 'UTC'));
+    const toggleCronSlot =
+      existingSchedule?.cron_slot ||
+      computeCronSlot({
+        scheduleType: toggleScheduleType,
+        intervalMinutes: toggleIntervalMinutes,
+        dailyTime: toggleDailyTime,
+        timezone: toggleTimezone,
+      });
     const nextDate = computeNextRunAt({
-      scheduleType: existingSchedule?.schedule_type || 'interval',
-      intervalMinutes: existingSchedule?.interval_minutes || Math.max(5, Number(task.interval_minutes || 15)),
-      dailyTime: existingSchedule?.daily_time,
-      timezone: existingSchedule?.timezone || String(task.schedule_timezone || 'UTC'),
+      scheduleType: toggleScheduleType,
+      intervalMinutes: toggleIntervalMinutes,
+      dailyTime: toggleDailyTime,
+      timezone: toggleTimezone,
     });
     const nextRun = nextDate.toISOString();
     const nextRunSqlite = toSqliteUtc(nextDate);
@@ -3266,8 +3282,31 @@ export function createHonoApp() {
         'UPDATE autopost_tasks SET status = ?, last_error = ?, next_run_at = ?, updated_at = ? WHERE id = ?'
       ).bind(nextStatus, nextStatus === 'active' ? null : task.last_error ?? null, nextRun, now, id),
       c.env.DB.prepare(
-        'UPDATE schedules SET status = ?, next_run_at = ?, updated_at = ? WHERE task_id = ?'
-      ).bind(nextStatus, nextRunSqlite, nowSqlite, id),
+        `INSERT INTO schedules (
+          id, task_id, user_id, schedule_type, interval_minutes, daily_time, timezone, cron_slot, status, next_run_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(task_id) DO UPDATE SET
+          schedule_type = excluded.schedule_type,
+          interval_minutes = excluded.interval_minutes,
+          daily_time = excluded.daily_time,
+          timezone = excluded.timezone,
+          cron_slot = excluded.cron_slot,
+          status = excluded.status,
+          next_run_at = excluded.next_run_at,
+          updated_at = excluded.updated_at`
+      ).bind(
+        existingSchedule?.id || generateId('sch'),
+        id,
+        String(task.user_id || auth.id),
+        toggleScheduleType,
+        toggleIntervalMinutes,
+        toggleDailyTime,
+        toggleTimezone,
+        toggleCronSlot,
+        nextStatus,
+        nextRunSqlite,
+        nowSqlite
+      ),
     ]);
 
     return c.json({ ok: true, status: nextStatus });

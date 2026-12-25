@@ -24,7 +24,16 @@ const workerEntrypoint = {
     env: WorkerBindings,
     ctx: ExecutionContextLike
   ): Promise<void> {
-    ctx.waitUntil(runScheduledCronDispatch(env, event.cron || '* * * * *'));
+    const cronExpr = event.cron || '*/5 * * * *';
+    ctx.waitUntil(
+      runScheduledCronDispatch(env, cronExpr).catch((err) => {
+        console.error('[worker:scheduled] Cron dispatch failed', {
+          cron: cronExpr,
+          scheduledTime: event.scheduledTime,
+          error: err instanceof Error ? err.message : String(err),
+        });
+      })
+    );
   },
 };
 
