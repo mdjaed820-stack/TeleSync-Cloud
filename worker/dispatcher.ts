@@ -1007,7 +1007,7 @@ export async function dispatchSingleTask(
 }
 
 /**
- * Shared Cloudflare Cron Trigger (`*/5 * * * *`) for all users.
+ * Shared Cloudflare Cron Trigger (every 5 minutes) for all users.
  * Queries due jobs via composite indexes on `schedules` and `autopost_tasks`
  * (automatically backfilling any active tasks missing a `schedules` row),
  * applies a 45s grace window + minute-anchored next_run_at so 5-minute tasks
