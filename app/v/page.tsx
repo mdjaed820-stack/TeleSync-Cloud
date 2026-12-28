@@ -1,18 +1,12 @@
 import type { Metadata } from 'next';
 import ReleaseNotesView from '@/components/releases/ReleaseNotesView';
-import { RELEASES, getActiveThemeVersion } from '@/src/data/releases';
+import { RELEASE_FEED } from '@/src/data/releases';
 
 export const metadata: Metadata = {
-  title: 'Release Notes — TeleSync Cloud',
-  description:
-    'Versioned changelog, active theme version baseline, and production updates for TeleSync Cloud.',
+  title: `Release Notes — ${RELEASE_FEED.project}`,
+  description: `Latest product updates, new features, and improvements for ${RELEASE_FEED.project}.`,
 };
 
 export default function ReleaseNotesPage() {
-  return (
-    <ReleaseNotesView
-      releases={RELEASES}
-      activeThemeVersion={getActiveThemeVersion()}
-    />
-  );
+  return <ReleaseNotesView feed={RELEASE_FEED} />;
 }

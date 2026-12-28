@@ -65,6 +65,7 @@ import {
   resolveConfiguredBridgeTimeoutMs,
   runScheduledCronDispatch,
 } from './dispatcher';
+import releasesFeed from '../src/data/releases.json';
 
 const registerSchema = z.object({
   email: z.string().trim().email().max(160),
@@ -775,11 +776,27 @@ export function createHonoApp() {
     const isCacheable =
       path.startsWith('/api/media/branding/') ||
       path === '/api/public/branding' ||
+      path === '/api/releases' ||
       path === '/api/health';
     if (!isCacheable) {
       c.header('Cache-Control', 'no-store, no-cache, must-revalidate, private');
       c.header('Pragma', 'no-cache');
     }
+  });
+
+  app.options('/api/releases', (c: Context<HonoAppEnv>) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    c.header('Access-Control-Allow-Headers', 'Content-Type');
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.body(null, 204);
+  });
+
+  app.get('/api/releases', (c: Context<HonoAppEnv>) => {
+    c.header('Access-Control-Allow-Origin', '*');
+    c.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
+    c.header('Cache-Control', 'public, max-age=300');
+    return c.json(releasesFeed);
   });
 
   app.get('/api/health', (c: Context<HonoAppEnv>) => {

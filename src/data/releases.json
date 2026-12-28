@@ -1,0 +1,21 @@
+{
+  "project": "TeleSync Cloud",
+  "latest_version": "v1.0.0",
+  "updated_at": "2026-12-28",
+  "releases": [
+    {
+      "version": "v1.0.0",
+      "date": "2026-12-28",
+      "title": "Obsidian Cloud Launch & Live Inbox",
+      "badge": "LATEST",
+      "highlights": [
+        "Launched the 24/7 Live Engine with an automated 5-minute scheduler, custom posting intervals, Quiet Hours, and Smart Traffic Shield.",
+        "Added Live Inbox & Web Access so you can browse Telegram groups and channels, read recent messages, and send instant posts directly from your dashboard.",
+        "Introduced Fast Sync for Live Groups & Chat Folders with 1-click Telegram folder import and custom target folder organization.",
+        "Added Verified Delivery Tracking that logs real delivery confirmations, monitors target group health, and pauses automatically during Telegram slow-mode limits.",
+        "Hardened the Encrypted Account Vault for smooth Phone + OTP sign-in and persistent cloud session protection across updates.",
+        "Integrated instant TakaPulse Billing with flexible plan upgrades, reusable Spintax post templates, and live activity history in the Cloud Database."
+      ]
+    }
+  ]
+}

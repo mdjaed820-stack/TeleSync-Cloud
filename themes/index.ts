@@ -29,13 +29,14 @@ export const TeleSyncShell = ACTIVE_THEME.TeleSyncShell;
 export const ThemeComponents = ACTIVE_THEME.components;
 
 export {
+  RELEASE_FEED,
   RELEASES,
   findReleaseByVersion,
   getActiveThemeVersion,
   getAllReleaseRouteParams,
   type ReleaseBadge,
-  type ReleaseChanges,
   type ReleaseEntry,
+  type ReleaseFeed,
 } from '@/src/data/releases';
 
 export default ACTIVE_THEME;
