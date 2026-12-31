@@ -1,6 +1,6 @@
 # TeleSync Cloud — Auto Web Delivery Wrangler Template
 # Only these placeholders are injected dynamically at provision time:
-#   __WORKER_NAME__, __CUSTOM_DOMAIN__, __D1_NAME__, __D1_ID__,
+#   __WORKER_NAME__, __D1_NAME__, __D1_ID__,
 #   __DEPLOYMENT_ID__, __R2_PREFIX__, __MASTER_R2_BUCKET__
 
 name = "__WORKER_NAME__"

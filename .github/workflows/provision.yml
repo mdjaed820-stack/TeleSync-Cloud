@@ -82,7 +82,6 @@ jobs:
             const cfAccountId = String(ctx.cf_account_id || "").trim();
             const adminSetupToken = String(ctx.admin_setup_token || "").trim();
             const workerName = String(ctx.worker_name || "").trim();
-            const customDomain = String(ctx.custom_domain || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
             const d1Name = String(ctx.d1_database_name || ctx.d1_name || `${workerName}-db`).trim();
             const d1Id = String(ctx.d1_database_id || "").trim();
             const r2Prefix = String(ctx.r2_prefix || ctx.r2_media_prefix || workerName).trim();
@@ -102,7 +101,6 @@ jobs:
               `CLOUDFLARE_ACCOUNT_ID=${cfAccountId}`,
               `ADMIN_SETUP_TOKEN=${adminSetupToken}`,
               `WORKER_NAME=${workerName}`,
-              `CUSTOM_DOMAIN=${customDomain}`,
               `D1_NAME=${d1Name}`,
               `D1_DATABASE_ID=${d1Id}`,
               `R2_PREFIX=${r2Prefix}`,
@@ -183,17 +181,12 @@ jobs:
           RESOLVED_D1_ID="$RESOLVED_D1_ID" node -e '
             const fs = require("fs");
             const tpl = fs.readFileSync("wrangler.template.toml", "utf8");
-            const customDomain = String(process.env.CUSTOM_DOMAIN || "")
-              .trim()
-              .replace(/^https?:\/\//i, "")
-              .replace(/\/+$/, "");
             const bridgeUrl = (
               String(process.env.MASTER_BRIDGE_URL || "").trim() ||
               "https://bridge-five-blue.vercel.app"
             ).replace(/\/+$/, "");
             const replacements = {
               "__WORKER_NAME__": process.env.WORKER_NAME || "",
-              "__CUSTOM_DOMAIN__": customDomain,
               "__D1_NAME__": process.env.D1_NAME || "",
               "__D1_ID__": process.env.RESOLVED_D1_ID || "",
               "__DEPLOYMENT_ID__": process.env.DEPLOYMENT_ID || "",
@@ -205,10 +198,10 @@ jobs:
               output = output.split(token).join(value);
             }
 
-            if (customDomain && !customDomain.toLowerCase().endsWith(".workers.dev")) {
-              const routesLine = `routes = [{ pattern = "${customDomain}/*", zone_name = "${customDomain}" }]`;
-              output = output.replace(/^workers_dev\s*=\s*true$/m, `workers_dev = true\n${routesLine}`);
-            }
+            // Deploy purely on *.workers.dev; custom domain routing is handled by master ROUTES_KV proxy.
+            output = output
+              .replace(/^(routes|route|custom_domain)\s*=.*$/gm, "")
+              .replace(/\n{3,}/g, "\n\n");
 
             const bridgeVarLine = `BRIDGE_URL = ${JSON.stringify(bridgeUrl)}`;
             if (/^BRIDGE_URL\s*=.*$/m.test(output)) {
