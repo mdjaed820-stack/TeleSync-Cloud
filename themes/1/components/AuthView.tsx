@@ -264,32 +264,49 @@ export default function AuthView({
   ];
 
   return (
-    <div className="relative min-h-screen bg-[#07080d] text-zinc-100 flex flex-col overflow-x-clip">
-      {/* Layered Neon Cyan & Purple Ambient Glows */}
+    <div className="relative min-h-screen w-full max-w-[100vw] bg-[#05060b] text-zinc-100 flex flex-col overflow-x-hidden">
+      {/* Real Pure-CSS 3D Animated Perspective Background (Zero Three.js) */}
       <div
         aria-hidden="true"
-        className="pointer-events-none fixed inset-0 bg-[radial-gradient(ellipse_55%_45%_at_18%_0%,rgba(34,211,238,0.16),transparent_65%),radial-gradient(ellipse_55%_42%_at_85%_12%,rgba(168,85,247,0.18),transparent_65%),radial-gradient(ellipse_50%_40%_at_50%_95%,rgba(99,102,241,0.12),transparent_70%)]"
-      />
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
+      >
+        {/* Deep Atmospheric Horizon Gradient */}
+        <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_50%_at_20%_-5%,rgba(34,211,238,0.16),transparent_62%),radial-gradient(ellipse_62%_48%_at_85%_8%,rgba(168,85,247,0.2),transparent_62%),radial-gradient(ellipse_55%_45%_at_50%_96%,rgba(16,185,129,0.12),transparent_68%)]" />
 
-      {/* Sticky Frosted Header */}
-      <header className="sticky top-0 z-30 w-full bg-[#07080d]/80 backdrop-blur-xl border-b border-white/10">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-2.5 whitespace-nowrap shrink-0">
+        {/* Subtle Floating 3D Glassmorphic Orbs (Cyan, Electric Purple, Emerald) */}
+        <div className="obsidian-orb-cyan absolute -top-20 -left-16 sm:left-[6%] h-64 w-64 sm:h-80 sm:w-80 rounded-full border border-cyan-300/15 backdrop-blur-[2px] opacity-75" />
+        <div className="obsidian-orb-purple absolute top-[18%] -right-24 sm:right-[4%] h-72 w-72 sm:h-96 sm:w-96 rounded-full border border-purple-300/15 backdrop-blur-[2px] opacity-75" />
+        <div className="obsidian-orb-emerald absolute bottom-[14%] left-[12%] sm:left-[28%] h-52 w-52 sm:h-72 sm:w-72 rounded-full border border-emerald-300/15 backdrop-blur-[2px] opacity-65" />
+
+        {/* Glowing Horizon Seam */}
+        <div className="absolute inset-x-0 bottom-[34%] h-px bg-gradient-to-r from-transparent via-cyan-400/35 to-transparent" />
+        <div className="absolute inset-x-[10%] bottom-[26%] h-32 rounded-full bg-gradient-to-r from-cyan-500/10 via-purple-500/15 to-emerald-500/10 blur-3xl" />
+
+        {/* Angled 3D Perspective Glowing Grid Floor */}
+        <div className="obsidian-3d-bg-grid" />
+      </div>
+
+      {/* Sticky Frosted Header — Fits Cleanly Inside 100vw on All Mobile Screens */}
+      <header className="sticky top-0 z-30 w-full max-w-[100vw] overflow-x-hidden bg-[#06070d]/80 backdrop-blur-xl border-b border-white/10">
+        <div className="max-w-6xl w-full mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
+          <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             {branding.logo_url ? (
               <img
                 src={branding.logo_url}
                 alt={`${brandName} logo`}
-                className="h-9 w-9 rounded-xl object-contain bg-[#0f111a] border border-cyan-400/30 p-1 shrink-0"
+                className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl object-contain bg-[#0f111a] border border-cyan-400/30 p-1 shrink-0"
               />
             ) : (
-              <span className="h-9 w-9 rounded-xl bg-gradient-to-br from-cyan-500 via-indigo-500 to-purple-600 text-white flex items-center justify-center shadow-lg shadow-cyan-500/25">
+              <span className="h-8 w-8 sm:h-9 sm:w-9 rounded-xl bg-gradient-to-br from-cyan-500 via-indigo-500 to-purple-600 text-white flex items-center justify-center shadow-lg shadow-cyan-500/25 shrink-0">
                 <Send className="w-4 h-4" />
               </span>
             )}
-            <span className="text-base font-bold tracking-tight text-white">{brandName}</span>
+            <span className="text-base sm:text-lg font-bold tracking-tight text-white truncate">
+              {brandName}
+            </span>
           </div>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-400">
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-zinc-400 shrink-0">
             <a href="#benefits" className="hover:text-cyan-300 transition-colors whitespace-nowrap">
               Features
             </a>
@@ -301,20 +318,21 @@ export default function AuthView({
             </a>
           </nav>
 
-          <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <button
               type="button"
               onClick={() => openAuthModal('login')}
-              className="px-3.5 py-2 min-h-[40px] text-sm font-semibold text-zinc-200 hover:text-white bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 rounded-xl transition-colors whitespace-nowrap"
+              className="px-2.5 py-1.5 text-xs sm:px-4 sm:py-2 sm:text-sm min-h-[36px] sm:min-h-[40px] font-semibold text-zinc-200 hover:text-white bg-white/[0.05] hover:bg-white/[0.1] border border-white/15 rounded-xl transition-colors whitespace-nowrap shrink-0"
             >
               Login
             </button>
             <button
               type="button"
               onClick={() => openAuthModal(hasAdmin ? 'register' : 'claim_admin')}
-              className="px-4 py-2 min-h-[40px] text-sm font-semibold text-white bg-gradient-to-r from-cyan-500 via-indigo-600 to-purple-600 hover:from-cyan-400 hover:to-purple-500 rounded-xl shadow-lg shadow-cyan-500/20 transition-all active:scale-[0.98] whitespace-nowrap"
+              className="px-2.5 py-1.5 text-xs sm:px-4 sm:py-2 sm:text-sm min-h-[36px] sm:min-h-[40px] font-semibold text-white bg-gradient-to-r from-cyan-500 via-indigo-600 to-purple-600 hover:from-cyan-400 hover:to-purple-500 rounded-xl shadow-lg shadow-cyan-500/20 transition-all active:scale-[0.98] whitespace-nowrap shrink-0"
             >
-              {hasAdmin ? 'Get Started' : 'Admin Setup'}
+              <span className="sm:hidden">{hasAdmin ? 'Start' : 'Setup'}</span>
+              <span className="hidden sm:inline">{hasAdmin ? 'Get Started' : 'Admin Setup'}</span>
             </button>
           </div>
         </div>
@@ -392,40 +410,56 @@ export default function AuthView({
                 />
 
                 {/* Primary 3D Glass Card */}
-                <div className="relative rounded-2xl bg-[#0c0e17]/90 backdrop-blur-xl border border-white/15 p-5 sm:p-6 space-y-5 overflow-hidden">
+                <div className="obsidian-3d-glass-surface relative rounded-2xl bg-[#0c0e17]/88 backdrop-blur-xl border border-white/15 p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-hidden">
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-cyan-400 via-indigo-400 to-purple-500"
                   />
 
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="h-9 w-9 rounded-xl bg-gradient-to-br from-cyan-500/20 to-purple-500/20 border border-cyan-400/35 text-cyan-300 flex items-center justify-center">
+                  <div className="flex items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <span className="h-9 w-9 rounded-xl bg-gradient-to-br from-cyan-500/20 to-purple-500/20 border border-cyan-400/35 text-cyan-300 flex items-center justify-center shrink-0">
                         <Layers className="w-4 h-4" />
                       </span>
-                      <div>
-                        <p className="text-xs font-bold text-white">Live Broadcast Matrix</p>
-                        <p className="text-[11px] text-zinc-400">Multi-Group Auto-Post Engine</p>
+                      <div className="min-w-0">
+                        <p className="text-xs sm:text-sm font-bold text-white truncate">
+                          Live Broadcast Matrix
+                        </p>
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          Multi-Group Auto-Post Engine
+                        </p>
                       </div>
                     </div>
-                    <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[11px] font-semibold text-emerald-300">
+                    <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-[11px] font-semibold text-emerald-300 whitespace-nowrap shrink-0">
                       24/7 Active
                     </span>
                   </div>
 
-                  {/* Layered 3D Stat Tiles */}
-                  <div className="grid grid-cols-3 gap-2.5">
-                    <div className="rounded-xl bg-white/[0.03] border border-cyan-400/20 p-3 shadow-inner">
-                      <p className="text-[10px] font-medium text-zinc-400">Interval</p>
-                      <p className="mt-1 text-base font-bold font-mono text-cyan-300">Every 5m</p>
+                  {/* Layered Equal-Height 3D Stat Tiles */}
+                  <div className="grid grid-cols-3 gap-2 sm:gap-2.5 items-stretch">
+                    <div className="h-full flex flex-col justify-between rounded-xl bg-white/[0.035] border border-cyan-400/20 p-2.5 sm:p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+                      <p className="text-[10px] sm:text-[11px] font-medium text-zinc-400 whitespace-nowrap">
+                        Interval
+                      </p>
+                      <p className="mt-1.5 text-sm min-[390px]:text-base sm:text-xl font-bold font-mono tracking-tight text-cyan-300 whitespace-nowrap leading-tight">
+                        Every 5m
+                      </p>
                     </div>
-                    <div className="rounded-xl bg-white/[0.03] border border-purple-400/20 p-3 shadow-inner">
-                      <p className="text-[10px] font-medium text-zinc-400">Anti-Ban</p>
-                      <p className="mt-1 text-base font-bold font-mono text-purple-300">3–12s</p>
+                    <div className="h-full flex flex-col justify-between rounded-xl bg-white/[0.035] border border-purple-400/20 p-2.5 sm:p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+                      <p className="text-[10px] sm:text-[11px] font-medium text-zinc-400 whitespace-nowrap">
+                        Anti-Ban
+                      </p>
+                      <p className="mt-1.5 text-sm min-[390px]:text-base sm:text-xl font-bold font-mono tracking-tight text-purple-300 whitespace-nowrap leading-tight">
+                        3-12s
+                      </p>
                     </div>
-                    <div className="rounded-xl bg-white/[0.03] border border-indigo-400/20 p-3 shadow-inner">
-                      <p className="text-[10px] font-medium text-zinc-400">Plan Cycle</p>
-                      <p className="mt-1 text-base font-bold font-mono text-white">30 Days</p>
+                    <div className="h-full flex flex-col justify-between rounded-xl bg-white/[0.035] border border-indigo-400/20 p-2.5 sm:p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]">
+                      <p className="text-[10px] sm:text-[11px] font-medium text-zinc-400 whitespace-nowrap">
+                        Plan Cycle
+                      </p>
+                      <p className="mt-1.5 text-sm min-[390px]:text-base sm:text-xl font-bold font-mono tracking-tight text-white whitespace-nowrap leading-tight">
+                        30 Days
+                      </p>
                     </div>
                   </div>
 
@@ -447,14 +481,14 @@ export default function AuthView({
                     ].map((row) => (
                       <div
                         key={row.name}
-                        className="flex items-center justify-between gap-3 rounded-xl bg-[#07080d]/85 border border-white/10 px-3.5 py-2.5"
+                        className="flex items-center justify-between gap-3 rounded-xl bg-[#07080d]/85 border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.08)] px-3.5 py-2.5"
                       >
                         <div className="min-w-0">
                           <p className="text-xs font-semibold text-white truncate">{row.name}</p>
                           <p className="text-[11px] text-zinc-500 truncate">{row.meta}</p>
                         </div>
                         <span
-                          className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold whitespace-nowrap ${row.tone}`}
+                          className={`px-2 py-0.5 rounded-md border text-[10px] font-semibold whitespace-nowrap shrink-0 ${row.tone}`}
                         >
                           {row.status}
                         </span>
@@ -462,18 +496,18 @@ export default function AuthView({
                     ))}
                   </div>
 
-                  <div className="pt-2 border-t border-white/10 flex items-center justify-between text-[11px] text-zinc-400">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Activity className="w-3.5 h-3.5 text-cyan-400" />
-                      Zero heavy cache · Always live data
+                  <div className="pt-2 border-t border-white/10 flex items-center justify-between gap-2 text-[11px] text-zinc-400">
+                    <span className="inline-flex items-center gap-1.5 min-w-0 truncate">
+                      <Activity className="w-3.5 h-3.5 text-cyan-400 shrink-0" />
+                      <span className="truncate">Zero heavy cache · Always live data</span>
                     </span>
                     <button
                       type="button"
                       onClick={() => openAuthModal('login')}
-                      className="font-semibold text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1"
+                      className="font-semibold text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1 whitespace-nowrap shrink-0"
                     >
-                      Open Console
-                      <ArrowRight className="w-3 h-3" />
+                      <span>Open Console</span>
+                      <ArrowRight className="w-3 h-3 shrink-0" />
                     </button>
                   </div>
                 </div>
@@ -491,7 +525,7 @@ export default function AuthView({
                 <ObsidianCard
                   id={card.id}
                   accent={card.accent}
-                  className={`obsidian-3d-card p-5 h-full space-y-3 bg-[#0c0e17]/80 backdrop-blur-md ${card.glowClass}`}
+                  className={`obsidian-3d-card p-5 h-full space-y-3 bg-[#0c0e17]/82 backdrop-blur-xl border-white/15 ${card.glowClass}`}
                 >
                   <div
                     className={`h-10 w-10 rounded-xl border flex items-center justify-center ${card.iconClass}`}
