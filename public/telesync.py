@@ -45,6 +45,11 @@ def setup(client, get_cfg, set_cfg):
             return ""
         if not url.startswith("http://") and not url.startswith("https://"):
             url = "https://" + url
+        low = url.lower()
+        for suffix in ("/api/userbot/settings", "/api/userbot"):
+            if low.endswith(suffix):
+                url = url[: len(url) - len(suffix)].rstrip("/")
+                break
         return url
 
     def mask_key(api_key):

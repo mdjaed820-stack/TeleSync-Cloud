@@ -5,6 +5,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import {
   Activity,
   ArrowUpCircle,
+  Bot,
   Check,
   Copy,
   CreditCard,
@@ -25,6 +26,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Terminal,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -83,7 +85,15 @@ interface AdminOverviewData {
   users: Array<UserProfile & { plan_name: string }>;
 }
 
-type AdminTab = 'health' | 'users' | 'subscriptions' | 'plans' | 'orders' | 'logs' | 'settings';
+type AdminTab =
+  | 'health'
+  | 'users'
+  | 'subscriptions'
+  | 'plans'
+  | 'orders'
+  | 'userbot'
+  | 'logs'
+  | 'settings';
 type SettingsSubTab =
   | 'branding'
   | 'google_login'
@@ -150,6 +160,18 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
   const [savingPlanId, setSavingPlanId] = useState<string | null>(null);
   const [processingSubOrderId, setProcessingSubOrderId] = useState<string | null>(null);
   const [updatingSubUserId, setUpdatingSubUserId] = useState<string | null>(null);
+  const [userbotApiKey, setUserbotApiKey] = useState('');
+  const [userbotKeyUpdatedAt, setUserbotKeyUpdatedAt] = useState<string | null>(null);
+  const [showUserbotKey, setShowUserbotKey] = useState(false);
+  const [regeneratingUserbotKey, setRegeneratingUserbotKey] = useState(false);
+  const [savingUserbotSettings, setSavingUserbotSettings] = useState(false);
+  const [userbotOfflineSettings, setUserbotOfflineSettings] = useState({
+    offline_channel_id: '',
+    offline_post_ids: '',
+    offline_minutes: 30,
+    autopilot: false,
+    updated_at: null as string | null,
+  });
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadAdmin = useCallback(async () => {
@@ -159,15 +181,28 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
     }
     setLoading(true);
     try {
-      const [overviewRes, settingsRes, paymentSettingsRes, updateRes] = await Promise.all([
-        apiRequest<AdminOverviewData>('/api/admin/overview', token),
-        apiRequest<{ settings: PlatformSettings; gatewayApiKeyConfigured: boolean }>(
-          '/api/admin/settings',
-          token
-        ),
-        apiRequest<TakaPulsePaymentSettings>('/api/admin/payment-settings', token).catch(() => null),
-        apiRequest<AdminUpdateStatus>('/api/admin/check-update', token).catch(() => null),
-      ]);
+      const [overviewRes, settingsRes, paymentSettingsRes, updateRes, userbotKeyRes] =
+        await Promise.all([
+          apiRequest<AdminOverviewData>('/api/admin/overview', token),
+          apiRequest<{ settings: PlatformSettings; gatewayApiKeyConfigured: boolean }>(
+            '/api/admin/settings',
+            token
+          ),
+          apiRequest<TakaPulsePaymentSettings>('/api/admin/payment-settings', token).catch(() => null),
+          apiRequest<AdminUpdateStatus>('/api/admin/check-update', token).catch(() => null),
+          apiRequest<{
+            ok: boolean;
+            apiKey: string;
+            updatedAt: string;
+            settings?: {
+              offline_channel_id: string;
+              offline_post_ids: Array<number | string>;
+              offline_minutes: number;
+              autopilot: boolean;
+              updated_at: string | null;
+            };
+          }>('/api/admin/userbot-key', token).catch(() => null),
+        ]);
       setData(overviewRes);
       setSettings((prev) => ({
         ...prev,
@@ -179,6 +214,19 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
       }
       if (updateRes) {
         setUpdateStatus(updateRes);
+      }
+      if (userbotKeyRes?.apiKey) {
+        setUserbotApiKey(userbotKeyRes.apiKey);
+        setUserbotKeyUpdatedAt(userbotKeyRes.updatedAt || null);
+        if (userbotKeyRes.settings) {
+          setUserbotOfflineSettings({
+            offline_channel_id: userbotKeyRes.settings.offline_channel_id || '',
+            offline_post_ids: (userbotKeyRes.settings.offline_post_ids || []).join(', '),
+            offline_minutes: Number(userbotKeyRes.settings.offline_minutes || 30),
+            autopilot: Boolean(userbotKeyRes.settings.autopilot),
+            updated_at: userbotKeyRes.settings.updated_at || null,
+          });
+        }
       }
     } catch (err) {
       setFeedback({
@@ -595,6 +643,74 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
     }
   }
 
+  async function handleRegenerateUserbotKey() {
+    setRegeneratingUserbotKey(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ ok: boolean; apiKey: string; updatedAt: string }>(
+        '/api/admin/userbot-key/regenerate',
+        token,
+        { method: 'POST' }
+      );
+      setUserbotApiKey(res.apiKey);
+      setUserbotKeyUpdatedAt(res.updatedAt);
+      setShowUserbotKey(true);
+      setFeedback({
+        type: 'ok',
+        text: 'Generated a new Userbot API Key. Re-run .tsconnect on your userbot to connect.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to regenerate userbot API key.',
+      });
+    } finally {
+      setRegeneratingUserbotKey(false);
+    }
+  }
+
+  async function handleSaveUserbotSettings(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingUserbotSettings(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        offline_channel_id: string;
+        offline_post_ids: Array<number | string>;
+        offline_minutes: number;
+        autopilot: boolean;
+        updated_at: string | null;
+      }>('/api/admin/userbot-settings', token, {
+        method: 'PUT',
+        body: JSON.stringify({
+          offline_channel_id: userbotOfflineSettings.offline_channel_id.trim(),
+          offline_post_ids: userbotOfflineSettings.offline_post_ids,
+          offline_minutes: Number(userbotOfflineSettings.offline_minutes || 30),
+          autopilot: userbotOfflineSettings.autopilot,
+        }),
+      });
+      setUserbotOfflineSettings({
+        offline_channel_id: res.offline_channel_id || '',
+        offline_post_ids: (res.offline_post_ids || []).join(', '),
+        offline_minutes: Number(res.offline_minutes || 30),
+        autopilot: Boolean(res.autopilot),
+        updated_at: res.updated_at || null,
+      });
+      setFeedback({
+        type: 'ok',
+        text: 'Userbot offline autopilot settings saved. Run .tssync on Telegram to pull updates.',
+      });
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to save userbot settings.',
+      });
+    } finally {
+      setSavingUserbotSettings(false);
+    }
+  }
+
   const pendingSubCount = (data?.subscriptionOrders || []).filter(
     (s) => s.status === 'pending'
   ).length;
@@ -608,6 +724,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
     },
     { id: 'plans', label: 'Plans' },
     { id: 'orders', label: 'TakaPulse Orders' },
+    { id: 'userbot', label: 'Userbot API / Plugin' },
     { id: 'logs', label: 'Logs' },
     { id: 'settings', label: 'Settings' },
   ];
@@ -619,6 +736,9 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
     takapulseSettings.detected_origin ||
     ''
   ).replace(/\/+$/, '');
+  const userbotEndpointBase = `${effectiveOrigin || 'https://telesync-cloud.jahid.host'}/api/userbot`;
+  const userbotInstallCmd = `.install ${effectiveOrigin || 'https://telesync-cloud.jahid.host'}/telesync.py`;
+  const tsconnectCommand = `.tsconnect ${userbotEndpointBase} ${userbotApiKey || '<API_KEY>'}`;
   const googleRedirectUri = `${effectiveOrigin}/api/auth/google/callback`;
   const takapulseWebhookUrl = `${effectiveOrigin}/api/webhooks/takapulse`;
   const healthEndpointUrl = `${effectiveOrigin}/api/health`;
@@ -934,13 +1054,13 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
           {tab === 'users' && (
             <ScrollReveal>
               <ObsidianCard accent="indigo" className="overflow-hidden">
-                <div className="overflow-x-auto">
+                {/* Desktop Table */}
+                <div className="hidden md:block overflow-x-auto">
                   <table className="w-full text-left border-collapse text-xs">
                     <thead>
                       <tr className="bg-white/[0.03] border-b border-white/10 text-[11px] font-semibold text-zinc-400">
                         <th className="py-3.5 px-4">User</th>
-                        <th className="py-3.5 px-4">Plan</th>
-                        <th className="py-3.5 px-4">30-Day Subscription</th>
+                        <th className="py-3.5 px-4">Plan &amp; 30-Day Subscription</th>
                         <th className="py-3.5 px-4">Role</th>
                         <th className="py-3.5 px-4">Account</th>
                       </tr>
@@ -950,29 +1070,34 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                         const subStatus = u.plan_status || 'expired';
                         const daysLeft = u.days_remaining ?? 0;
                         const isUpdatingSub = updatingSubUserId === u.id;
+                        const expiryText = u.plan_expires_at
+                          ? new Date(u.plan_expires_at).toLocaleDateString(undefined, {
+                              year: 'numeric',
+                              month: 'short',
+                              day: 'numeric',
+                            })
+                          : 'No expiry';
                         return (
                           <tr key={u.id} className="hover:bg-white/[0.02] transition-colors">
-                            <td className="py-3 px-4">
+                            <td className="py-3.5 px-4 align-top">
                               <p className="font-semibold text-white">{u.display_name}</p>
                               <p className="text-zinc-400 font-mono text-[11px]">{u.email}</p>
                             </td>
-                            <td className="py-3 px-4">
-                              <select
-                                aria-label={`Plan for ${u.email}`}
-                                value={u.plan_id}
-                                onChange={(e) => handleUpdateUser(u, { planId: e.target.value })}
-                                className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                              >
-                                {data.plans.map((p) => (
-                                  <option key={p.id} value={p.id}>
-                                    {p.name}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="py-3 px-4">
-                              <div className="space-y-1.5">
+                            <td className="py-3.5 px-4 align-top">
+                              <div className="space-y-2">
                                 <div className="flex flex-wrap items-center gap-2">
+                                  <select
+                                    aria-label={`Plan for ${u.email}`}
+                                    value={u.plan_id}
+                                    onChange={(e) => handleUpdateUser(u, { planId: e.target.value })}
+                                    className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                                  >
+                                    {data.plans.map((p) => (
+                                      <option key={p.id} value={p.id}>
+                                        {p.name}
+                                      </option>
+                                    ))}
+                                  </select>
                                   <span
                                     className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
                                       subStatus === 'active'
@@ -984,29 +1109,27 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                   >
                                     {subStatus}
                                   </span>
-                                  <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
-                                    {daysLeft}d left
+                                  <span className="font-mono text-[11px] text-zinc-200 tabular-nums">
+                                    {daysLeft} days left
                                   </span>
-                                  {u.plan_expires_at && (
-                                    <span className="text-[11px] text-zinc-500">
-                                      ({new Date(u.plan_expires_at).toLocaleDateString()})
-                                    </span>
-                                  )}
+                                  <span className="text-[11px] text-zinc-500">
+                                    · {subStatus === 'active' ? `Expires ${expiryText}` : expiryText}
+                                  </span>
                                 </div>
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <button
                                     type="button"
                                     disabled={isUpdatingSub}
                                     onClick={() => handleUserSubscriptionAction(u, 'extend_30d')}
-                                    className="px-2 py-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 text-[11px] font-semibold text-cyan-300 whitespace-nowrap"
+                                    className="px-2.5 py-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 text-[11px] font-semibold text-cyan-300 whitespace-nowrap"
                                   >
-                                    +30d
+                                    +30 Days
                                   </button>
                                   <button
                                     type="button"
                                     disabled={isUpdatingSub}
                                     onClick={() => handleUserSubscriptionAction(u, 'activate')}
-                                    className="px-2 py-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-[11px] font-semibold text-emerald-300 whitespace-nowrap"
+                                    className="px-2.5 py-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-[11px] font-semibold text-emerald-300 whitespace-nowrap"
                                   >
                                     Activate
                                   </button>
@@ -1014,14 +1137,14 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                     type="button"
                                     disabled={isUpdatingSub}
                                     onClick={() => handleUserSubscriptionAction(u, 'expire')}
-                                    className="px-2 py-1 rounded-md border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-[11px] font-semibold text-rose-300 whitespace-nowrap"
+                                    className="px-2.5 py-1 rounded-md border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-[11px] font-semibold text-rose-300 whitespace-nowrap"
                                   >
                                     Expire
                                   </button>
                                 </div>
                               </div>
                             </td>
-                            <td className="py-3 px-4">
+                            <td className="py-3.5 px-4 align-top">
                               <select
                                 aria-label={`Role for ${u.email}`}
                                 value={u.role}
@@ -1034,7 +1157,7 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                 <option value="admin">Admin</option>
                               </select>
                             </td>
-                            <td className="py-3 px-4">
+                            <td className="py-3.5 px-4 align-top">
                               <button
                                 type="button"
                                 onClick={() =>
@@ -1057,102 +1180,607 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                     </tbody>
                   </table>
                 </div>
+
+                {/* Mobile Card View */}
+                <div className="md:hidden divide-y divide-[#1A1D29]">
+                  {data.users.map((u) => {
+                    const subStatus = u.plan_status || 'expired';
+                    const daysLeft = u.days_remaining ?? 0;
+                    const isUpdatingSub = updatingSubUserId === u.id;
+                    const expiryText = u.plan_expires_at
+                      ? new Date(u.plan_expires_at).toLocaleDateString(undefined, {
+                          year: 'numeric',
+                          month: 'short',
+                          day: 'numeric',
+                        })
+                      : 'No expiry';
+                    return (
+                      <div key={u.id} className="p-4 space-y-3 text-xs">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <p className="font-semibold text-white truncate">{u.display_name}</p>
+                            <p className="text-zinc-400 font-mono text-[11px] truncate">{u.email}</p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handleUpdateUser(u, {
+                                status: u.status === 'active' ? 'suspended' : 'active',
+                              })
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 ${
+                              u.status === 'active'
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                            }`}
+                          >
+                            {u.status === 'active' ? 'Active' : 'Suspended'}
+                          </button>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-2">
+                          <label className="space-y-1">
+                            <span className="block text-[10px] font-semibold text-zinc-400">
+                              Plan
+                            </span>
+                            <select
+                              aria-label={`Mobile Plan for ${u.email}`}
+                              value={u.plan_id}
+                              onChange={(e) => handleUpdateUser(u, { planId: e.target.value })}
+                              className="w-full h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            >
+                              {data.plans.map((p) => (
+                                <option key={p.id} value={p.id}>
+                                  {p.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="space-y-1">
+                            <span className="block text-[10px] font-semibold text-zinc-400">
+                              Role
+                            </span>
+                            <select
+                              aria-label={`Mobile Role for ${u.email}`}
+                              value={u.role}
+                              onChange={(e) =>
+                                handleUpdateUser(u, { role: e.target.value as 'user' | 'admin' })
+                              }
+                              className="w-full h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                            >
+                              <option value="user">User</option>
+                              <option value="admin">Admin</option>
+                            </select>
+                          </label>
+                        </div>
+
+                        <div className="p-3 rounded-xl bg-[#0b0c12] border border-white/10 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                                  subStatus === 'active'
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                    : subStatus === 'pending'
+                                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                                      : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                                }`}
+                              >
+                                {subStatus}
+                              </span>
+                              <span className="font-mono text-[11px] text-zinc-200 tabular-nums">
+                                {daysLeft} days left
+                              </span>
+                            </div>
+                            <span className="text-[11px] text-zinc-500">
+                              {subStatus === 'active' ? `Expires ${expiryText}` : expiryText}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <button
+                              type="button"
+                              disabled={isUpdatingSub}
+                              onClick={() => handleUserSubscriptionAction(u, 'extend_30d')}
+                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 text-[11px] font-semibold text-cyan-300 whitespace-nowrap"
+                            >
+                              +30 Days
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isUpdatingSub}
+                              onClick={() => handleUserSubscriptionAction(u, 'activate')}
+                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-[11px] font-semibold text-emerald-300 whitespace-nowrap"
+                            >
+                              Activate
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isUpdatingSub}
+                              onClick={() => handleUserSubscriptionAction(u, 'expire')}
+                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-[11px] font-semibold text-rose-300 whitespace-nowrap"
+                            >
+                              Expire
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </ObsidianCard>
             </ScrollReveal>
           )}
 
           {tab === 'subscriptions' && (
-            <ScrollReveal>
-              <ObsidianCard accent="cyan" className="overflow-hidden">
-                <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
-                  <div>
-                    <h3 className="text-sm font-semibold text-white">
-                      30-Day Plan &amp; Support Requests
-                    </h3>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      Approve user Transaction IDs to grant or extend 30 days of workspace access
+            <div className="space-y-6">
+              {/* Active Subscriptions (both manual plan assignments & approved TrxIDs) */}
+              <ScrollReveal>
+                <ObsidianCard accent="emerald" className="overflow-hidden">
+                  <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">
+                        Active Subscriptions
+                      </h3>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        All users with an active 30-day plan (manual assignments and approved requests)
+                      </p>
+                    </div>
+                    <span className="px-2.5 py-1 rounded-full border border-emerald-500/30 bg-emerald-500/10 text-[11px] font-mono font-semibold text-emerald-300 tabular-nums">
+                      {data.users.filter((u) => u.plan_status === 'active').length} Active
+                    </span>
+                  </div>
+
+                  {data.users.filter((u) => u.plan_status === 'active').length === 0 ? (
+                    <p className="p-6 text-xs text-zinc-400">
+                      No active paid or manually assigned subscriptions right now.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#1A1D29]">
+                      {data.users
+                        .filter((u) => u.plan_status === 'active')
+                        .map((u) => {
+                          const busy = updatingSubUserId === u.id;
+                          const daysLeft = u.days_remaining ?? 0;
+                          const expiryLabel = u.plan_expires_at
+                            ? new Date(u.plan_expires_at).toLocaleDateString(undefined, {
+                                year: 'numeric',
+                                month: 'short',
+                                day: 'numeric',
+                              })
+                            : 'Active cycle';
+                          return (
+                            <div
+                              key={u.id}
+                              className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs hover:bg-white/[0.02] transition-colors"
+                            >
+                              <div className="space-y-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span className="font-semibold text-white">
+                                    {u.display_name}
+                                  </span>
+                                  <span className="inline-flex items-center rounded-full border border-cyan-500/30 bg-cyan-500/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-300">
+                                    {u.plan_name}
+                                  </span>
+                                  <span className="inline-flex items-center rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
+                                    Active · {daysLeft} days left
+                                  </span>
+                                </div>
+                                <p className="font-mono text-[11px] text-zinc-400 truncate">
+                                  {u.email} · Expires {expiryLabel}
+                                  {u.last_payment_ref ? ` · Ref: ${u.last_payment_ref}` : ' · Manual / Admin'}
+                                </p>
+                              </div>
+
+                              <div className="flex items-center gap-2 shrink-0">
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleUserSubscriptionAction(u, 'extend_30d')}
+                                  className="px-3 py-1.5 min-h-[34px] rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 text-cyan-300 text-xs font-semibold whitespace-nowrap"
+                                >
+                                  +30 Days
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleUserSubscriptionAction(u, 'expire')}
+                                  className="px-3 py-1.5 min-h-[34px] rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-rose-300 text-xs font-semibold whitespace-nowrap"
+                                >
+                                  Expire
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  )}
+                </ObsidianCard>
+              </ScrollReveal>
+
+              {/* Pending & Past TrxID Requests */}
+              <ScrollReveal delayMs={60}>
+                <ObsidianCard accent="cyan" className="overflow-hidden">
+                  <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-semibold text-white">
+                        30-Day Plan &amp; Support Requests
+                      </h3>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Approve user Transaction IDs to grant or extend 30 days of workspace access
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => loadAdmin()}
+                      className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1.5"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      Refresh
+                    </button>
+                  </div>
+
+                  {(data.subscriptionOrders || []).length === 0 ? (
+                    <p className="p-6 text-xs text-zinc-400">
+                      No 30-day plan or support requests submitted yet.
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-[#1A1D29]">
+                      {(data.subscriptionOrders || []).map((ord) => {
+                        const busy = processingSubOrderId === ord.id;
+                        return (
+                          <div
+                            key={ord.id}
+                            className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs hover:bg-white/[0.02] transition-colors"
+                          >
+                            <div className="space-y-1 min-w-0">
+                              <p className="font-semibold text-white">
+                                {ord.user_display_name || ord.user_email || ord.user_id} ·{' '}
+                                <span className="text-cyan-300">{ord.plan_name}</span> ·{' '}
+                                <span className="font-mono tabular-nums text-emerald-300">
+                                  ৳{ord.amount.toLocaleString()}
+                                </span>
+                              </p>
+                              <p className="font-mono text-[11px] text-zinc-400 truncate">
+                                {ord.user_email} · TrxID: {ord.trx_id} ·{' '}
+                                {new Date(ord.created_at).toLocaleString()}
+                              </p>
+                              {ord.note && (
+                                <p className="text-[11px] text-zinc-300">Note: {ord.note}</p>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-2 shrink-0">
+                              {ord.status === 'pending' ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleApproveSubscription(ord.id)}
+                                    className="px-3 py-1.5 min-h-[34px] rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                                  >
+                                    {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                    Approve (+30 Days)
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleRejectSubscription(ord.id)}
+                                    className="px-3 py-1.5 min-h-[34px] rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-rose-300 text-xs font-semibold whitespace-nowrap"
+                                  >
+                                    Reject
+                                  </button>
+                                </>
+                              ) : (
+                                <span
+                                  className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize whitespace-nowrap ${
+                                    ord.status === 'approved'
+                                      ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+                                      : 'border-rose-500/25 bg-rose-500/10 text-rose-300'
+                                  }`}
+                                >
+                                  {ord.status}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </ObsidianCard>
+              </ScrollReveal>
+            </div>
+          )}
+
+          {tab === 'userbot' && (
+            <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+              <ScrollReveal className="xl:col-span-7 space-y-5">
+                <ObsidianCard accent="cyan" className="p-5 sm:p-6 space-y-5">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <span className="h-9 w-9 rounded-xl bg-cyan-500/15 border border-cyan-400/25 text-cyan-300 flex items-center justify-center shrink-0">
+                        <Bot className="w-4 h-4" />
+                      </span>
+                      <div>
+                        <h3 className="text-base font-semibold text-white">
+                          Userbot API Key (.tsconnect)
+                        </h3>
+                        <p className="text-xs text-zinc-400">
+                          Authenticate your Telethon userbot plugin using Bearer token synced with D1.
+                        </p>
+                      </div>
+                    </div>
+                    <StatusPulseDot
+                      variant={userbotApiKey ? 'active' : 'quiet'}
+                      label={userbotApiKey ? 'Key Active' : 'Pending'}
+                    />
+                  </div>
+
+                  {/* API Key Viewer & Regenerate */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-zinc-300">
+                        Userbot API Key
+                      </span>
+                      {userbotKeyUpdatedAt && (
+                        <span className="text-[11px] text-zinc-500">
+                          Updated {formatRelativeTime(userbotKeyUpdatedAt)}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <div className="relative flex-1">
+                        <input
+                          type={showUserbotKey ? 'text' : 'password'}
+                          readOnly
+                          value={userbotApiKey}
+                          aria-label="Userbot API Key"
+                          placeholder="Loading API key..."
+                          className="w-full h-11 pl-3.5 pr-11 text-xs sm:text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-cyan-200 focus:outline-none"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowUserbotKey((v) => !v)}
+                          aria-label={showUserbotKey ? 'Hide API Key' : 'Show API Key'}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 flex items-center justify-center transition-colors"
+                        >
+                          {showUserbotKey ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={!userbotApiKey}
+                        onClick={() => handleCopyText('userbot_api_key', userbotApiKey)}
+                        className="h-11 px-4 rounded-xl border border-indigo-400/30 bg-indigo-500/10 hover:bg-indigo-500/20 disabled:opacity-50 text-xs font-semibold text-indigo-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        {copiedKey === 'userbot_api_key' ? (
+                          <>
+                            <Check className="w-4 h-4" /> Copied Key
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4" /> Copy Key
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={regeneratingUserbotKey}
+                        onClick={handleRegenerateUserbotKey}
+                        className="h-11 px-4 rounded-xl border border-amber-400/30 bg-amber-500/10 hover:bg-amber-500/20 disabled:opacity-50 text-xs font-semibold text-amber-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap"
+                      >
+                        {regeneratingUserbotKey ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <RefreshCw className="w-4 h-4" />
+                        )}
+                        Regenerate Key
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Ready-to-copy .tsconnect command */}
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-semibold text-zinc-300">
+                      Ready-to-Copy Telegram Command (.tsconnect)
+                    </span>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <code className="flex-1 px-3.5 py-3 rounded-xl bg-[#09090b] border border-cyan-500/25 text-xs font-mono text-cyan-300 overflow-x-auto whitespace-nowrap">
+                        {tsconnectCommand}
+                      </code>
+                      <button
+                        type="button"
+                        disabled={!userbotApiKey}
+                        onClick={() => handleCopyText('tsconnect_cmd', tsconnectCommand)}
+                        className="h-11 px-4 rounded-xl bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 disabled:opacity-50 text-xs font-semibold text-white inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        {copiedKey === 'tsconnect_cmd' ? (
+                          <>
+                            <Check className="w-4 h-4" /> Copied Command
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-4 h-4" /> Copy .tsconnect
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    <p className="text-[11px] text-zinc-500">
+                      Paste directly into any Telegram Saved Messages or chat where your Telethon userbot is running.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => loadAdmin()}
-                    className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1.5"
-                  >
-                    <RefreshCw className="w-3.5 h-3.5" />
-                    Refresh
-                  </button>
-                </div>
 
-                {(data.subscriptionOrders || []).length === 0 ? (
-                  <p className="p-6 text-xs text-zinc-400">
-                    No 30-day plan or support requests submitted yet.
-                  </p>
-                ) : (
-                  <div className="divide-y divide-[#1A1D29]">
-                    {(data.subscriptionOrders || []).map((ord) => {
-                      const busy = processingSubOrderId === ord.id;
-                      return (
-                        <div
-                          key={ord.id}
-                          className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs hover:bg-white/[0.02] transition-colors"
-                        >
-                          <div className="space-y-1 min-w-0">
-                            <p className="font-semibold text-white">
-                              {ord.user_display_name || ord.user_email || ord.user_id} ·{' '}
-                              <span className="text-cyan-300">{ord.plan_name}</span> ·{' '}
-                              <span className="font-mono tabular-nums text-emerald-300">
-                                ৳{ord.amount.toLocaleString()}
-                              </span>
-                            </p>
-                            <p className="font-mono text-[11px] text-zinc-400 truncate">
-                              {ord.user_email} · TrxID: {ord.trx_id} ·{' '}
-                              {new Date(ord.created_at).toLocaleString()}
-                            </p>
-                            {ord.note && (
-                              <p className="text-[11px] text-zinc-300">Note: {ord.note}</p>
-                            )}
-                          </div>
-
-                          <div className="flex items-center gap-2 shrink-0">
-                            {ord.status === 'pending' ? (
-                              <>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => handleApproveSubscription(ord.id)}
-                                  className="px-3 py-1.5 min-h-[34px] rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
-                                >
-                                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                                  Approve (+30 Days)
-                                </button>
-                                <button
-                                  type="button"
-                                  disabled={busy}
-                                  onClick={() => handleRejectSubscription(ord.id)}
-                                  className="px-3 py-1.5 min-h-[34px] rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-rose-300 text-xs font-semibold whitespace-nowrap"
-                                >
-                                  Reject
-                                </button>
-                              </>
-                            ) : (
-                              <span
-                                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize whitespace-nowrap ${
-                                  ord.status === 'approved'
-                                    ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
-                                    : 'border-rose-500/25 bg-rose-500/10 text-rose-300'
-                                }`}
-                              >
-                                {ord.status}
-                              </span>
-                            )}
-                          </div>
-                        </div>
-                      );
-                    })}
+                  {/* Plugin Install Command */}
+                  <div className="space-y-1.5">
+                    <span className="block text-xs font-semibold text-zinc-300">
+                      Install Telethon Plugin (.install)
+                    </span>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <code className="flex-1 px-3.5 py-2.5 rounded-xl bg-[#09090b] border border-white/10 text-xs font-mono text-zinc-200 overflow-x-auto whitespace-nowrap">
+                        {userbotInstallCmd}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={() => handleCopyText('userbot_install_cmd', userbotInstallCmd)}
+                        className="h-10 px-4 rounded-xl border border-white/15 bg-[#0b0c12] hover:bg-white/5 text-xs font-semibold text-zinc-200 inline-flex items-center justify-center gap-1.5 whitespace-nowrap shrink-0"
+                      >
+                        {copiedKey === 'userbot_install_cmd' ? (
+                          <>
+                            <Check className="w-3.5 h-3.5" /> Copied
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="w-3.5 h-3.5" /> Copy Install
+                          </>
+                        )}
+                      </button>
+                    </div>
                   </div>
-                )}
-              </ObsidianCard>
-            </ScrollReveal>
+                </ObsidianCard>
+              </ScrollReveal>
+
+              <ScrollReveal delayMs={50} className="xl:col-span-5 space-y-5">
+                <ObsidianCard accent="indigo" className="p-5 sm:p-6">
+                  <form onSubmit={handleSaveUserbotSettings} className="space-y-4">
+                    <div className="flex items-center gap-2.5">
+                      <span className="h-9 w-9 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0">
+                        <Terminal className="w-4 h-4" />
+                      </span>
+                      <div>
+                        <h3 className="text-base font-semibold text-white">
+                          Offline Autopilot Config
+                        </h3>
+                        <p className="text-xs text-zinc-400">
+                          Synced by <code className="text-cyan-300">.tssync</code> &amp;{' '}
+                          <code className="text-cyan-300">.tsstatus</code> from /api/userbot/settings
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="p-3.5 rounded-xl bg-[#0b0c12] border border-white/10 flex items-center justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-semibold text-white">Offline Autopilot</p>
+                        <p className="text-[11px] text-zinc-400">
+                          Enable offline broadcast sync when away
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={userbotOfflineSettings.autopilot}
+                        aria-label="Enable Offline Autopilot"
+                        onClick={() =>
+                          setUserbotOfflineSettings((s) => ({
+                            ...s,
+                            autopilot: !s.autopilot,
+                          }))
+                        }
+                        className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors ${
+                          userbotOfflineSettings.autopilot
+                            ? 'bg-emerald-600 border-emerald-400/50'
+                            : 'bg-white/10 border-white/15'
+                        }`}
+                      >
+                        <span
+                          className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${
+                            userbotOfflineSettings.autopilot ? 'translate-x-5.5' : 'translate-x-1'
+                          }`}
+                        />
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor="userbot-channel-id"
+                        className="block text-xs font-semibold text-zinc-300"
+                      >
+                        Offline Channel ID / Username
+                      </label>
+                      <input
+                        id="userbot-channel-id"
+                        type="text"
+                        value={userbotOfflineSettings.offline_channel_id}
+                        onChange={(e) =>
+                          setUserbotOfflineSettings((s) => ({
+                            ...s,
+                            offline_channel_id: e.target.value,
+                          }))
+                        }
+                        placeholder="-1001234567890 or @channel"
+                        className="w-full h-10 px-3 text-xs font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="userbot-post-ids"
+                          className="block text-xs font-semibold text-zinc-300"
+                        >
+                          Offline Post IDs
+                        </label>
+                        <input
+                          id="userbot-post-ids"
+                          type="text"
+                          value={userbotOfflineSettings.offline_post_ids}
+                          onChange={(e) =>
+                            setUserbotOfflineSettings((s) => ({
+                              ...s,
+                              offline_post_ids: e.target.value,
+                            }))
+                          }
+                          placeholder="12, 15, 19"
+                          className="w-full h-10 px-3 text-xs font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                        />
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor="userbot-offline-minutes"
+                          className="block text-xs font-semibold text-zinc-300"
+                        >
+                          Offline Interval (min)
+                        </label>
+                        <input
+                          id="userbot-offline-minutes"
+                          type="number"
+                          min={1}
+                          max={1440}
+                          value={userbotOfflineSettings.offline_minutes}
+                          onChange={(e) =>
+                            setUserbotOfflineSettings((s) => ({
+                              ...s,
+                              offline_minutes: Number(e.target.value || 30),
+                            }))
+                          }
+                          className="w-full h-10 px-3 text-xs font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                        />
+                      </div>
+                    </div>
+
+                    <button
+                      type="submit"
+                      disabled={savingUserbotSettings}
+                      className="w-full h-10 px-4 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-500 hover:to-violet-500 disabled:opacity-60 text-white text-xs font-semibold inline-flex items-center justify-center gap-2"
+                    >
+                      {savingUserbotSettings ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        <Save className="w-4 h-4" />
+                      )}
+                      {savingUserbotSettings ? 'Saving Config...' : 'Save Userbot Config'}
+                    </button>
+                  </form>
+                </ObsidianCard>
+              </ScrollReveal>
+            </div>
           )}
 
           {tab === 'plans' && (

@@ -945,6 +945,52 @@ export function createHonoApp() {
 
   // ==================== USERBOT OFFLINE SETTINGS SYNC ====================
 
+  function generateUserbotApiKey(): string {
+    const bytes = new Uint8Array(24);
+    crypto.getRandomValues(bytes);
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `tsub_live_${hex}`;
+  }
+
+  async function ensureUserbotApiKey(
+    c: Context<HonoAppEnv>,
+    fallbackOwnerId = 'default'
+  ): Promise<{ apiKey: string; ownerId: string; updatedAt: string }> {
+    const row = await c.env.DB.prepare('SELECT value, updated_at FROM settings WHERE key = ?')
+      .bind('userbot_api_key')
+      .first<{ value: string; updated_at: string }>();
+    const existingOwner = (await getSetting(c, 'userbot_api_key_owner_id', '')).trim();
+    if (row?.value && row.value.trim()) {
+      const ownerId = existingOwner || fallbackOwnerId || 'default';
+      if (!existingOwner && ownerId) {
+        const now = new Date().toISOString();
+        await c.env.DB.prepare(
+          'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+        )
+          .bind('userbot_api_key_owner_id', ownerId, now)
+          .run();
+      }
+      return {
+        apiKey: row.value.trim(),
+        ownerId,
+        updatedAt: row.updated_at || new Date().toISOString(),
+      };
+    }
+
+    const newKey = generateUserbotApiKey();
+    const ownerId = fallbackOwnerId || 'default';
+    const now = new Date().toISOString();
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+      ).bind('userbot_api_key', newKey, now),
+      c.env.DB.prepare(
+        'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+      ).bind('userbot_api_key_owner_id', ownerId, now),
+    ]);
+    return { apiKey: newKey, ownerId, updatedAt: now };
+  }
+
   async function resolveUserbotKeyOwner(
     c: Context<HonoAppEnv>
   ): Promise<{ userId: string } | Response> {
@@ -954,7 +1000,20 @@ export function createHonoApp() {
     const rawKey = (bearerMatch ? bearerMatch[1].trim() : '') || xApiKey;
 
     if (rawKey) {
-      // 1. Permanent HMAC-signed userbot key: tsub.<userId>.<hmacHex>
+      // 1. D1-stored Admin/Workspace Userbot API Key (tsub_live_...)
+      const storedKey = (await getSetting(c, 'userbot_api_key', '')).trim();
+      if (storedKey && timingSafeEqualStrings(rawKey, storedKey)) {
+        const storedOwnerId = (await getSetting(c, 'userbot_api_key_owner_id', '')).trim();
+        if (storedOwnerId && storedOwnerId !== 'default') {
+          const user = await loadUserWithPlan(c, storedOwnerId);
+          if (user && user.status !== 'suspended') {
+            return { userId: user.id };
+          }
+        }
+        return { userId: storedOwnerId || 'default' };
+      }
+
+      // 2. Per-user HMAC-signed userbot key: tsub.<userId>.<hmacHex>
       if (rawKey.startsWith('tsub.')) {
         const parts = rawKey.split('.');
         if (parts.length === 3 && parts[1] && parts[2]) {
@@ -974,7 +1033,7 @@ export function createHonoApp() {
         return c.json({ error: 'Invalid userbot API key.' }, 401);
       }
 
-      // 2. Standard Bearer JWT session token
+      // 3. Standard Bearer JWT session token
       const jwtPayload = await verifySessionToken(rawKey, c.env.SESSION_SECRET);
       if (jwtPayload) {
         const user = await loadUserWithPlan(c, jwtPayload.sub);
@@ -983,7 +1042,7 @@ export function createHonoApp() {
         }
       }
 
-      // 3. Configured instance secrets (ADMIN_PASSCODE / CRON_SECRET)
+      // 4. Configured instance secrets (ADMIN_PASSCODE / CRON_SECRET)
       const adminPass = (c.env.ADMIN_PASSCODE || '').trim();
       const cronSecret = (c.env.CRON_SECRET || '').trim();
       if (
@@ -1073,12 +1132,103 @@ export function createHonoApp() {
     const auth = await requireAuth(c);
     if (auth instanceof Response) return auth;
 
+    if (auth.role === 'admin') {
+      const keyInfo = await ensureUserbotApiKey(c, auth.id);
+      return c.json({ ok: true, apiKey: keyInfo.apiKey, updatedAt: keyInfo.updatedAt });
+    }
+
     const sig = await hmacSha256Hex(
       `userbot:${auth.id}`,
       resolveSessionSecret(c.env.SESSION_SECRET)
     );
     const apiKey = `tsub.${auth.id}.${sig}`;
     return c.json({ ok: true, apiKey });
+  });
+
+  app.get('/api/admin/userbot-key', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const keyInfo = await ensureUserbotApiKey(c, admin.id);
+    const settings = await readUserbotSettings(c, keyInfo.ownerId);
+    return c.json({
+      ok: true,
+      apiKey: keyInfo.apiKey,
+      updatedAt: keyInfo.updatedAt,
+      settings,
+    });
+  });
+
+  app.post('/api/admin/userbot-key/regenerate', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const existingOwner = (await getSetting(c, 'userbot_api_key_owner_id', '')).trim();
+    const ownerId = existingOwner || admin.id;
+    const apiKey = generateUserbotApiKey();
+    const now = new Date().toISOString();
+
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+      ).bind('userbot_api_key', apiKey, now),
+      c.env.DB.prepare(
+        'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+      ).bind('userbot_api_key_owner_id', ownerId, now),
+    ]);
+
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: admin.id,
+      message: 'Admin regenerated the Userbot API key',
+    });
+
+    return c.json({ ok: true, apiKey, updatedAt: now });
+  });
+
+  app.put('/api/admin/userbot-settings', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = userbotSettingsSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid userbot offline settings payload.' }, 400);
+    }
+
+    const keyInfo = await ensureUserbotApiKey(c, admin.id);
+    const now = new Date().toISOString();
+    const nextSettings = {
+      offline_channel_id: parsed.data.offline_channel_id,
+      offline_post_ids: parseOfflinePostIds(parsed.data.offline_post_ids),
+      offline_minutes: parsed.data.offline_minutes,
+      autopilot: parsed.data.autopilot,
+      updated_at: now,
+    };
+
+    await c.env.DB.prepare(
+      'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+    )
+      .bind(`userbot_settings:${keyInfo.ownerId}`, JSON.stringify(nextSettings), now)
+      .run();
+
+    return c.json({
+      ok: true,
+      ...nextSettings,
+    });
+  });
+
+  app.get('/api/userbot', async (c: Context<HonoAppEnv>) => {
+    const owner = await resolveUserbotKeyOwner(c);
+    if (owner instanceof Response) return owner;
+
+    const settings = await readUserbotSettings(c, owner.userId);
+    return c.json({
+      ok: true,
+      status: 'connected',
+      ...settings,
+    });
   });
 
   app.get('/api/userbot/settings', async (c: Context<HonoAppEnv>) => {
@@ -4602,17 +4752,72 @@ export function createHonoApp() {
       return c.json({ error: 'Invalid user update fields.' }, 400);
     }
 
+    const existingUser = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
+      .bind(id)
+      .first<UserDbRow>();
+    if (!existingUser) {
+      return c.json({ error: 'User not found.' }, 404);
+    }
+
     const planRow = await c.env.DB.prepare('SELECT * FROM plans WHERE id = ?')
       .bind(parsed.data.planId)
       .first<Plan>();
+    const targetPlanName = planRow?.name || parsed.data.planId;
+    const isPaidPlan = Boolean(
+      planRow ? planRow.price_bdt > 0 : parsed.data.planId !== 'plan_free'
+    );
+
     const now = new Date().toISOString();
+    let nextPlanStatus: PlanStatus = existingUser.plan_status || 'expired';
+    let nextStartedAt = existingUser.plan_started_at || null;
+    let nextExpiresAt = existingUser.plan_expires_at || null;
+
+    if (isPaidPlan) {
+      const hasFutureExpiry = Boolean(
+        existingUser.plan_expires_at && Date.parse(existingUser.plan_expires_at) > Date.now()
+      );
+      const isAlreadyActive = existingUser.plan_status === 'active' && hasFutureExpiry;
+      nextPlanStatus = 'active';
+      nextStartedAt = isAlreadyActive && existingUser.plan_started_at
+        ? existingUser.plan_started_at
+        : now;
+      nextExpiresAt = isAlreadyActive && existingUser.plan_expires_at
+        ? existingUser.plan_expires_at
+        : new Date(Date.now() + THIRTY_DAYS_MS).toISOString();
+    }
+
     await c.env.DB.prepare(
-      'UPDATE users SET plan_id = ?, plan_name = ?, role = ?, status = ?, updated_at = ? WHERE id = ?'
+      'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, role = ?, status = ?, updated_at = ? WHERE id = ?'
     )
-      .bind(parsed.data.planId, planRow?.name || parsed.data.planId, parsed.data.role, parsed.data.status, now, id)
+      .bind(
+        parsed.data.planId,
+        targetPlanName,
+        nextPlanStatus,
+        nextStartedAt,
+        nextExpiresAt,
+        parsed.data.role,
+        parsed.data.status,
+        now,
+        id
+      )
       .run();
 
-    return c.json({ ok: true });
+    if (isPaidPlan && existingUser.plan_id !== parsed.data.planId) {
+      await logToDb(c.env.DB, {
+        level: 'info',
+        category: 'admin',
+        userId: admin.id,
+        message: `Admin assigned ${targetPlanName} with active 30-day cycle to ${existingUser.email}`,
+        meta: { targetUserId: id, planId: parsed.data.planId, expiresAt: nextExpiresAt },
+      });
+    }
+
+    return c.json({
+      ok: true,
+      plan_status: nextPlanStatus,
+      plan_started_at: nextStartedAt,
+      plan_expires_at: nextExpiresAt,
+    });
   });
 
   app.patch('/api/admin/plans/:id', async (c: Context<HonoAppEnv>) => {
