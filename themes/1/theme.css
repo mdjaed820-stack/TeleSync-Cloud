@@ -45,171 +45,55 @@ html[data-theme-version="1"] .no-scrollbar::-webkit-scrollbar {
   display: none;
 }
 
-/* Pure CSS 3D Landing & Glassmorphic Depth Utilities (Zero WebGL/Three.js) */
+/* Pure CSS 3D Landing & Glassmorphic Depth Utilities (Zero WebGL/Three.js, 60fps Mobile) */
 html[data-theme-version="1"] .obsidian-3d-stage {
   perspective: 1200px;
 }
 
 html[data-theme-version="1"] .obsidian-3d-card {
-  transform-style: preserve-3d;
   transition:
-    transform 320ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 320ms ease,
-    border-color 320ms ease;
+    transform 260ms cubic-bezier(0.16, 1, 0.3, 1),
+    border-color 260ms ease;
   box-shadow:
     inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
     inset 0 -1px 0 0 rgba(34, 211, 238, 0.08),
-    0 20px 44px -14px rgba(0, 0, 0, 0.82),
-    0 0 28px -10px rgba(34, 211, 238, 0.16);
-}
-
-html[data-theme-version="1"] .obsidian-3d-card:hover {
-  transform: translateY(-6px) rotateX(3deg) rotateY(-3deg);
-  box-shadow:
-    inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
-    inset 0 -1px 0 0 rgba(168, 85, 247, 0.18),
-    0 28px 60px -16px rgba(0, 0, 0, 0.9),
-    0 0 40px -8px rgba(34, 211, 238, 0.28),
-    0 0 36px -12px rgba(168, 85, 247, 0.3);
-}
-
-html[data-theme-version="1"] .obsidian-3d-hero {
-  transform-style: preserve-3d;
-  transform: rotateX(2.5deg) rotateY(-4deg);
-  transition:
-    transform 420ms cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 420ms ease;
-  box-shadow:
-    0 34px 76px -18px rgba(0, 0, 0, 0.92),
-    0 0 54px -14px rgba(34, 211, 238, 0.26),
-    0 0 52px -16px rgba(168, 85, 247, 0.28);
-}
-
-html[data-theme-version="1"] .obsidian-3d-hero:hover {
-  transform: rotateX(0deg) rotateY(0deg) translateY(-4px);
+    0 14px 32px -14px rgba(0, 0, 0, 0.78);
 }
 
 html[data-theme-version="1"] .obsidian-3d-glass-surface {
   box-shadow:
     inset 0 1px 0 0 rgba(255, 255, 255, 0.16),
     inset 0 -1px 0 0 rgba(168, 85, 247, 0.1),
-    0 26px 64px -18px rgba(0, 0, 0, 0.88);
+    0 18px 44px -16px rgba(0, 0, 0, 0.84);
 }
 
-/* Real Pure-CSS 3D Perspective Grid Floor & Horizon Depth */
-@keyframes obsidian-grid-scroll {
-  0% {
-    background-position: 0 0, 0 0;
-  }
-  100% {
-    background-position: 0 56px, 0 56px;
-  }
-}
-
+/* Static Pure-CSS 3D Perspective Grid Floor (Zero Animation / Zero GPU Blur) */
 html[data-theme-version="1"] .obsidian-3d-bg-grid {
   position: absolute;
   left: -35%;
   right: -35%;
   bottom: -26%;
   height: 76vh;
-  min-height: 460px;
+  min-height: 440px;
   transform-origin: center top;
   transform: perspective(600px) rotateX(65deg);
   background-image:
     linear-gradient(to right, rgba(34, 211, 238, 0.2) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(168, 85, 247, 0.22) 1px, transparent 1px);
   background-size: 56px 56px;
-  animation: obsidian-grid-scroll 9s linear infinite;
   -webkit-mask-image: radial-gradient(
     ellipse 78% 72% at 50% 18%,
     rgba(0, 0, 0, 0.95) 0%,
-    rgba(0, 0, 0, 0.55) 45%,
+    rgba(0, 0, 0, 0.52) 46%,
     transparent 82%
   );
   mask-image: radial-gradient(
     ellipse 78% 72% at 50% 18%,
     rgba(0, 0, 0, 0.95) 0%,
-    rgba(0, 0, 0, 0.55) 45%,
+    rgba(0, 0, 0, 0.52) 46%,
     transparent 82%
   );
-  opacity: 0.72;
-  will-change: background-position;
-}
-
-/* Floating 3D Glassmorphic Orbs / Depth Glow Layers */
-@keyframes obsidian-orb-drift-a {
-  0%,
-  100% {
-    transform: translate3d(0px, 0px, 0px) scale(1);
-  }
-  50% {
-    transform: translate3d(28px, -24px, 0px) scale(1.06);
-  }
-}
-
-@keyframes obsidian-orb-drift-b {
-  0%,
-  100% {
-    transform: translate3d(0px, 0px, 0px) scale(1);
-  }
-  50% {
-    transform: translate3d(-32px, 22px, 0px) scale(1.08);
-  }
-}
-
-@keyframes obsidian-orb-drift-c {
-  0%,
-  100% {
-    transform: translate3d(0px, 0px, 0px) scale(1);
-  }
-  50% {
-    transform: translate3d(18px, 20px, 0px) scale(0.95);
-  }
-}
-
-html[data-theme-version="1"] .obsidian-orb-cyan {
-  background: radial-gradient(
-    circle at 32% 30%,
-    rgba(103, 232, 249, 0.38) 0%,
-    rgba(34, 211, 238, 0.16) 36%,
-    rgba(14, 116, 144, 0.04) 68%,
-    transparent 76%
-  );
-  box-shadow:
-    inset 0 1px 24px rgba(103, 232, 249, 0.24),
-    0 0 80px rgba(34, 211, 238, 0.2);
-  animation: obsidian-orb-drift-a 16s ease-in-out infinite;
-  will-change: transform;
-}
-
-html[data-theme-version="1"] .obsidian-orb-purple {
-  background: radial-gradient(
-    circle at 35% 32%,
-    rgba(216, 180, 254, 0.34) 0%,
-    rgba(168, 85, 247, 0.18) 38%,
-    rgba(88, 28, 135, 0.05) 68%,
-    transparent 76%
-  );
-  box-shadow:
-    inset 0 1px 24px rgba(216, 180, 254, 0.22),
-    0 0 84px rgba(168, 85, 247, 0.22);
-  animation: obsidian-orb-drift-b 20s ease-in-out infinite;
-  will-change: transform;
-}
-
-html[data-theme-version="1"] .obsidian-orb-emerald {
-  background: radial-gradient(
-    circle at 34% 34%,
-    rgba(110, 231, 183, 0.3) 0%,
-    rgba(16, 185, 129, 0.14) 38%,
-    rgba(6, 78, 59, 0.04) 68%,
-    transparent 76%
-  );
-  box-shadow:
-    inset 0 1px 20px rgba(110, 231, 183, 0.2),
-    0 0 72px rgba(16, 185, 129, 0.18);
-  animation: obsidian-orb-drift-c 18s ease-in-out infinite;
-  will-change: transform;
+  opacity: 0.68;
 }
 
 @keyframes obsidian-float-y {
@@ -218,25 +102,80 @@ html[data-theme-version="1"] .obsidian-orb-emerald {
     transform: translateY(0px);
   }
   50% {
-    transform: translateY(-7px);
+    transform: translateY(-6px);
   }
 }
 
-html[data-theme-version="1"] .obsidian-float-slow {
-  animation: obsidian-float-y 6s ease-in-out infinite;
-}
-
-@media (max-width: 767px) {
-  html[data-theme-version="1"] .obsidian-3d-hero {
-    transform: none;
+/* Enable 3D tilt & gentle hero float only on desktop (>= 768px) */
+@media (min-width: 768px) {
+  html[data-theme-version="1"] .obsidian-3d-card {
+    transform-style: preserve-3d;
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.14),
+      inset 0 -1px 0 0 rgba(34, 211, 238, 0.08),
+      0 20px 44px -14px rgba(0, 0, 0, 0.82),
+      0 0 28px -10px rgba(34, 211, 238, 0.16);
   }
+
   html[data-theme-version="1"] .obsidian-3d-card:hover {
-    transform: translateY(-3px);
+    transform: translateY(-6px) rotateX(3deg) rotateY(-3deg);
+    box-shadow:
+      inset 0 1px 0 0 rgba(255, 255, 255, 0.22),
+      inset 0 -1px 0 0 rgba(168, 85, 247, 0.18),
+      0 28px 60px -16px rgba(0, 0, 0, 0.9),
+      0 0 40px -8px rgba(34, 211, 238, 0.26),
+      0 0 36px -12px rgba(168, 85, 247, 0.28);
   }
+
+  html[data-theme-version="1"] .obsidian-3d-hero {
+    transform-style: preserve-3d;
+    transform: rotateX(2.5deg) rotateY(-4deg);
+    transition:
+      transform 400ms cubic-bezier(0.16, 1, 0.3, 1),
+      box-shadow 400ms ease;
+    box-shadow:
+      0 34px 76px -18px rgba(0, 0, 0, 0.9),
+      0 0 48px -14px rgba(34, 211, 238, 0.22),
+      0 0 48px -16px rgba(168, 85, 247, 0.24);
+  }
+
+  html[data-theme-version="1"] .obsidian-3d-hero:hover {
+    transform: rotateX(0deg) rotateY(0deg) translateY(-4px);
+  }
+
+  html[data-theme-version="1"] .obsidian-float-slow {
+    animation: obsidian-float-y 7s ease-in-out infinite;
+  }
+}
+
+/* Mobile (< 768px): Zero continuous animations, no fixed-bg repaint, crisp static 3D depth */
+@media (max-width: 767px) {
+  html[data-theme-version="1"] body {
+    background-attachment: scroll;
+  }
+
+  html[data-theme-version="1"] .obsidian-3d-stage {
+    perspective: none;
+  }
+
+  html[data-theme-version="1"] .obsidian-3d-hero,
+  html[data-theme-version="1"] .obsidian-float-slow {
+    transform: none;
+    animation: none;
+  }
+
   html[data-theme-version="1"] .obsidian-3d-bg-grid {
-    opacity: 0.58;
+    opacity: 0.52;
     background-size: 44px 44px;
   }
 }
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme-version="1"] .obsidian-float-slow,
+  html[data-theme-version="1"] .obsidian-3d-bg-grid {
+    animation: none !important;
+  }
+}
+
 
 

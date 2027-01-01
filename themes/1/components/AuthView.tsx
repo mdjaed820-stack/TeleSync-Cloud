@@ -265,29 +265,33 @@ export default function AuthView({
 
   return (
     <div className="relative min-h-screen w-full max-w-[100vw] bg-[#05060b] text-zinc-100 flex flex-col overflow-x-hidden">
-      {/* Real Pure-CSS 3D Animated Perspective Background (Zero Three.js) */}
+      {/* Lightweight 60fps Pure-CSS 3D Perspective Background (Zero GPU Blur / Zero Continuous Loop) */}
       <div
         aria-hidden="true"
         className="pointer-events-none fixed inset-0 z-0 overflow-hidden"
       >
-        {/* Deep Atmospheric Horizon Gradient */}
-        <div className="absolute inset-0 bg-[radial-gradient(ellipse_70%_50%_at_20%_-5%,rgba(34,211,238,0.16),transparent_62%),radial-gradient(ellipse_62%_48%_at_85%_8%,rgba(168,85,247,0.2),transparent_62%),radial-gradient(ellipse_55%_45%_at_50%_96%,rgba(16,185,129,0.12),transparent_68%)]" />
+        {/* Zero-cost CSS Radial-Gradient Depth Overlays (Cyan, Electric Purple, Emerald & Horizon Glow) */}
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundImage: [
+              'radial-gradient(ellipse 68% 48% at 18% 0%, rgba(34, 211, 238, 0.2) 0%, rgba(34, 211, 238, 0.05) 38%, transparent 66%)',
+              'radial-gradient(ellipse 64% 48% at 86% 12%, rgba(168, 85, 247, 0.22) 0%, rgba(168, 85, 247, 0.06) 40%, transparent 66%)',
+              'radial-gradient(ellipse 56% 42% at 28% 82%, rgba(16, 185, 129, 0.14) 0%, transparent 64%)',
+              'radial-gradient(ellipse 80% 24% at 50% 68%, rgba(56, 189, 248, 0.12) 0%, rgba(168, 85, 247, 0.1) 42%, transparent 72%)',
+            ].join(', '),
+          }}
+        />
 
-        {/* Subtle Floating 3D Glassmorphic Orbs (Cyan, Electric Purple, Emerald) */}
-        <div className="obsidian-orb-cyan absolute -top-20 -left-16 sm:left-[6%] h-64 w-64 sm:h-80 sm:w-80 rounded-full border border-cyan-300/15 backdrop-blur-[2px] opacity-75" />
-        <div className="obsidian-orb-purple absolute top-[18%] -right-24 sm:right-[4%] h-72 w-72 sm:h-96 sm:w-96 rounded-full border border-purple-300/15 backdrop-blur-[2px] opacity-75" />
-        <div className="obsidian-orb-emerald absolute bottom-[14%] left-[12%] sm:left-[28%] h-52 w-52 sm:h-72 sm:w-72 rounded-full border border-emerald-300/15 backdrop-blur-[2px] opacity-65" />
-
-        {/* Glowing Horizon Seam */}
+        {/* Subtle Glowing Horizon Seam */}
         <div className="absolute inset-x-0 bottom-[34%] h-px bg-gradient-to-r from-transparent via-cyan-400/35 to-transparent" />
-        <div className="absolute inset-x-[10%] bottom-[26%] h-32 rounded-full bg-gradient-to-r from-cyan-500/10 via-purple-500/15 to-emerald-500/10 blur-3xl" />
 
-        {/* Angled 3D Perspective Glowing Grid Floor */}
+        {/* Static Angled 3D Perspective Grid Floor */}
         <div className="obsidian-3d-bg-grid" />
       </div>
 
-      {/* Sticky Frosted Header — Fits Cleanly Inside 100vw on All Mobile Screens */}
-      <header className="sticky top-0 z-30 w-full max-w-[100vw] overflow-x-hidden bg-[#06070d]/80 backdrop-blur-xl border-b border-white/10">
+      {/* Sticky Header — Lightweight Dark Surface on Mobile, Frosted on Desktop */}
+      <header className="sticky top-0 z-30 w-full max-w-[100vw] overflow-x-hidden bg-[#06070d]/95 sm:bg-[#06070d]/85 sm:backdrop-blur-md border-b border-white/10">
         <div className="max-w-6xl w-full mx-auto px-3 sm:px-6 h-16 flex items-center justify-between gap-2 sm:gap-4">
           <div className="flex items-center gap-2 sm:gap-2.5 min-w-0">
             {branding.logo_url ? (
@@ -403,14 +407,18 @@ export default function AuthView({
           <div className="lg:col-span-6 obsidian-3d-stage">
             <ScrollReveal delayMs={80}>
               <div className="relative obsidian-3d-hero obsidian-float-slow">
-                {/* Backlit Neon Depth Layer */}
+                {/* Lightweight Radial-Gradient Neon Depth Halo (Zero filter: blur) */}
                 <div
                   aria-hidden="true"
-                  className="absolute -inset-2 rounded-3xl bg-gradient-to-br from-cyan-500/25 via-indigo-500/15 to-purple-600/25 blur-xl opacity-80"
+                  className="pointer-events-none absolute -inset-4 rounded-3xl"
+                  style={{
+                    background:
+                      'radial-gradient(ellipse 85% 78% at 50% 50%, rgba(34, 211, 238, 0.18) 0%, rgba(168, 85, 247, 0.14) 48%, transparent 76%)',
+                  }}
                 />
 
                 {/* Primary 3D Glass Card */}
-                <div className="obsidian-3d-glass-surface relative rounded-2xl bg-[#0c0e17]/88 backdrop-blur-xl border border-white/15 p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-hidden">
+                <div className="obsidian-3d-glass-surface relative rounded-2xl bg-[#0d111a]/92 sm:bg-[#0d111a]/88 sm:backdrop-blur-md border border-white/15 p-4 sm:p-6 space-y-4 sm:space-y-5 overflow-hidden">
                   <div
                     aria-hidden="true"
                     className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-cyan-400 via-indigo-400 to-purple-500"
@@ -525,7 +533,7 @@ export default function AuthView({
                 <ObsidianCard
                   id={card.id}
                   accent={card.accent}
-                  className={`obsidian-3d-card p-5 h-full space-y-3 bg-[#0c0e17]/82 backdrop-blur-xl border-white/15 ${card.glowClass}`}
+                  className={`obsidian-3d-card p-5 h-full space-y-3 bg-[#0d111a]/90 sm:backdrop-blur-md border-white/15 ${card.glowClass}`}
                 >
                   <div
                     className={`h-10 w-10 rounded-xl border flex items-center justify-center ${card.iconClass}`}
@@ -577,7 +585,7 @@ export default function AuthView({
               exit={{ opacity: 0 }}
               transition={{ duration: 0.18 }}
               onClick={closeAuthModal}
-              className="fixed inset-0 bg-black/75 backdrop-blur-md cursor-default"
+              className="fixed inset-0 bg-black/80 sm:backdrop-blur-sm cursor-default"
             />
 
             {/* Glassmorphic Auth Card */}
@@ -586,7 +594,7 @@ export default function AuthView({
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.95, y: 10 }}
               transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-              className="relative z-10 w-full max-w-md my-auto rounded-2xl bg-[#0c0e17]/92 backdrop-blur-xl border border-cyan-400/25 shadow-[0_28px_90px_rgba(0,0,0,0.85),0_0_60px_-15px_rgba(34,211,238,0.22),0_0_60px_-18px_rgba(168,85,247,0.22)] p-6 sm:p-7 space-y-5 overflow-hidden"
+              className="relative z-10 w-full max-w-md my-auto rounded-2xl bg-[#0d111a]/95 sm:backdrop-blur-md border border-cyan-400/25 shadow-[0_24px_70px_rgba(0,0,0,0.85),0_0_40px_-14px_rgba(34,211,238,0.2)] p-6 sm:p-7 space-y-5 overflow-hidden"
             >
               {/* Top Neon Hairline */}
               <div

@@ -59,9 +59,9 @@ export function ObsidianCard({
   return (
     <div
       id={id}
-      className={`relative rounded-2xl bg-white/[0.03] border border-white/10 backdrop-blur-sm shadow-xl shadow-black/30 ${
+      className={`relative rounded-2xl bg-white/[0.03] border border-white/10 sm:backdrop-blur-sm shadow-xl shadow-black/30 ${
         hoverable
-          ? 'transition-[transform,border-color,background-color] duration-150 ease-out will-change-transform hover:-translate-y-0.5 hover:bg-white/[0.05] hover:border-indigo-400/30'
+          ? 'transition-[transform,border-color,background-color] duration-150 ease-out sm:hover:-translate-y-0.5 hover:bg-white/[0.05] hover:border-indigo-400/30'
           : ''
       } ${className}`}
     >
