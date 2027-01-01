@@ -1,7 +1,12 @@
 import type { ThemeDefinition } from './types';
 import { themeV1 } from './1';
 
-export type { ThemeDefinition, ThemeLayoutProps, ThemeVersion } from './types';
+export type {
+  TeleSyncShellProps,
+  ThemeDefinition,
+  ThemeLayoutProps,
+  ThemeVersion,
+} from './types';
 
 // WORKFLOW RULE: Whenever adding a new theme version (e.g. `themes/2/`) or shipping
 // a major release, append a matching ReleaseEntry to `src/data/releases.ts` so `/v`,

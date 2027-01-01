@@ -27,7 +27,7 @@ interface AuthViewProps {
   adminPasscodeConfigured: boolean;
   branding: SiteBranding;
   defaultModalOpen?: boolean;
-  defaultMode?: AuthMode;
+  defaultMode?: 'login' | 'register' | string;
   onAuthenticated: (token: string, user: UserProfile) => void;
   onGoogleAuthenticated: () => Promise<void>;
 }
@@ -41,7 +41,9 @@ export default function AuthView({
   onAuthenticated,
   onGoogleAuthenticated,
 }: AuthViewProps) {
-  const initialMode: AuthMode = !hasAdmin ? 'claim_admin' : defaultMode || 'login';
+  const normalizedDefaultMode: AuthMode =
+    defaultMode === 'register' || defaultMode === 'claim_admin' ? defaultMode : 'login';
+  const initialMode: AuthMode = !hasAdmin ? 'claim_admin' : normalizedDefaultMode;
   const [modalOpen, setModalOpen] = useState<boolean>(defaultModalOpen || !hasAdmin);
   const [mode, setMode] = useState<AuthMode>(initialMode);
   const [email, setEmail] = useState('');

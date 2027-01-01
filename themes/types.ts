@@ -6,8 +6,13 @@ export interface ThemeLayoutProps {
   children: ReactNode;
 }
 
+export interface TeleSyncShellProps {
+  initialAuthModalOpen?: boolean;
+  initialAuthMode?: 'login' | 'register' | string;
+}
+
 export interface ThemeComponentsMap {
-  TeleSyncShell: ComponentType;
+  TeleSyncShell: ComponentType<TeleSyncShellProps>;
   AuthView: ComponentType<any>;
   OverviewSection: ComponentType<any>;
   AccountsSection: ComponentType<any>;
@@ -27,6 +32,6 @@ export interface ThemeDefinition {
   bodyClassName: string;
   fontStylesheets: string[];
   ThemeLayout: ComponentType<ThemeLayoutProps>;
-  TeleSyncShell: ComponentType;
+  TeleSyncShell: ComponentType<TeleSyncShellProps>;
   components: ThemeComponentsMap;
 }

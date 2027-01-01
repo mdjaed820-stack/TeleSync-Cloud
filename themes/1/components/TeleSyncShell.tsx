@@ -35,7 +35,7 @@ import type {
 } from '@/lib/types';
 import AccountsSection from './AccountsSection';
 import AdminSection from './AdminSection';
-import AuthView, { type AuthMode } from './AuthView';
+import AuthView from './AuthView';
 import BillingSection from './BillingSection';
 import LiveInboxSection from './LiveInboxSection';
 import LogsSection from './LogsSection';
@@ -109,9 +109,9 @@ const DEFAULT_BRANDING: SiteBranding = {
   google_login_enabled: false,
 };
 
-interface TeleSyncShellProps {
+export interface TeleSyncShellProps {
   initialAuthModalOpen?: boolean;
-  initialAuthMode?: AuthMode;
+  initialAuthMode?: 'login' | 'register' | string;
 }
 
 export default function TeleSyncShell({
