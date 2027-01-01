@@ -261,6 +261,16 @@ const adminPaymentSettingsSchema = z.object({
   takapulse_brand_key: z.string().max(256).optional(),
 });
 
+const userbotSettingsSchema = z.object({
+  offline_channel_id: z.string().trim().max(120).optional().default(''),
+  offline_post_ids: z
+    .union([z.array(z.union([z.number().int(), z.string().trim()])), z.string()])
+    .optional()
+    .default([]),
+  offline_minutes: z.coerce.number().int().min(1).max(1440).optional().default(30),
+  autopilot: z.boolean().optional().default(false),
+});
+
 const SESSION_COOKIE_NAME = 'telesync_session';
 const OAUTH_NONCE_COOKIE_NAME = 'oauth_state_nonce';
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -932,6 +942,189 @@ export function createHonoApp() {
     }
     return c.body(body, 200, headers);
   });
+
+  // ==================== USERBOT OFFLINE SETTINGS SYNC ====================
+
+  async function resolveUserbotKeyOwner(
+    c: Context<HonoAppEnv>
+  ): Promise<{ userId: string } | Response> {
+    const authHeader = c.req.header('authorization') || '';
+    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    const xApiKey = (c.req.header('x-api-key') || '').trim();
+    const rawKey = (bearerMatch ? bearerMatch[1].trim() : '') || xApiKey;
+
+    if (rawKey) {
+      // 1. Permanent HMAC-signed userbot key: tsub.<userId>.<hmacHex>
+      if (rawKey.startsWith('tsub.')) {
+        const parts = rawKey.split('.');
+        if (parts.length === 3 && parts[1] && parts[2]) {
+          const userId = parts[1];
+          const providedSig = parts[2];
+          const expectedSig = await hmacSha256Hex(
+            `userbot:${userId}`,
+            resolveSessionSecret(c.env.SESSION_SECRET)
+          );
+          if (timingSafeEqualStrings(providedSig, expectedSig)) {
+            const user = await loadUserWithPlan(c, userId);
+            if (user && user.status !== 'suspended') {
+              return { userId: user.id };
+            }
+          }
+        }
+        return c.json({ error: 'Invalid userbot API key.' }, 401);
+      }
+
+      // 2. Standard Bearer JWT session token
+      const jwtPayload = await verifySessionToken(rawKey, c.env.SESSION_SECRET);
+      if (jwtPayload) {
+        const user = await loadUserWithPlan(c, jwtPayload.sub);
+        if (user && user.status !== 'suspended') {
+          return { userId: user.id };
+        }
+      }
+
+      // 3. Configured instance secrets (ADMIN_PASSCODE / CRON_SECRET)
+      const adminPass = (c.env.ADMIN_PASSCODE || '').trim();
+      const cronSecret = (c.env.CRON_SECRET || '').trim();
+      if (
+        (adminPass && timingSafeEqualStrings(rawKey, adminPass)) ||
+        (cronSecret && timingSafeEqualStrings(rawKey, cronSecret))
+      ) {
+        return { userId: 'default' };
+      }
+
+      return c.json({ error: 'Invalid userbot API key or expired token.' }, 401);
+    }
+
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+    return { userId: auth.id };
+  }
+
+  function parseOfflinePostIds(raw: unknown): Array<number | string> {
+    if (Array.isArray(raw)) {
+      return raw
+        .map((item) => {
+          if (typeof item === 'number' && Number.isFinite(item)) return Math.trunc(item);
+          const s = String(item ?? '').trim();
+          if (!s) return null;
+          return /^-?\d+$/.test(s) ? Number(s) : s;
+        })
+        .filter((v): v is number | string => v !== null);
+    }
+    if (typeof raw === 'string') {
+      const trimmed = raw.trim();
+      if (!trimmed) return [];
+      if (trimmed.startsWith('[')) {
+        try {
+          return parseOfflinePostIds(JSON.parse(trimmed));
+        } catch {
+          // fall through to comma-separated parse
+        }
+      }
+      return parseOfflinePostIds(trimmed.split(','));
+    }
+    return [];
+  }
+
+  async function readUserbotSettings(
+    c: Context<HonoAppEnv>,
+    userId: string
+  ): Promise<{
+    offline_channel_id: string;
+    offline_post_ids: Array<number | string>;
+    offline_minutes: number;
+    autopilot: boolean;
+    updated_at: string | null;
+  }> {
+    const specificKey = `userbot_settings:${userId}`;
+    const rawSpecific = await getSetting(c, specificKey, '');
+    const rawFallback = !rawSpecific && userId !== 'default'
+      ? await getSetting(c, 'userbot_settings:default', '')
+      : '';
+    const raw = rawSpecific || rawFallback;
+    if (raw) {
+      try {
+        const parsed = JSON.parse(raw) as Record<string, unknown>;
+        return {
+          offline_channel_id: String(parsed.offline_channel_id ?? '').trim(),
+          offline_post_ids: parseOfflinePostIds(parsed.offline_post_ids),
+          offline_minutes: Math.max(
+            1,
+            Math.min(1440, Math.round(Number(parsed.offline_minutes ?? 30) || 30))
+          ),
+          autopilot: Boolean(parsed.autopilot),
+          updated_at: parsed.updated_at ? String(parsed.updated_at) : null,
+        };
+      } catch {
+        // fall through to defaults
+      }
+    }
+    return {
+      offline_channel_id: '',
+      offline_post_ids: [],
+      offline_minutes: 30,
+      autopilot: false,
+      updated_at: null,
+    };
+  }
+
+  app.get('/api/userbot/token', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const sig = await hmacSha256Hex(
+      `userbot:${auth.id}`,
+      resolveSessionSecret(c.env.SESSION_SECRET)
+    );
+    const apiKey = `tsub.${auth.id}.${sig}`;
+    return c.json({ ok: true, apiKey });
+  });
+
+  app.get('/api/userbot/settings', async (c: Context<HonoAppEnv>) => {
+    const owner = await resolveUserbotKeyOwner(c);
+    if (owner instanceof Response) return owner;
+
+    const settings = await readUserbotSettings(c, owner.userId);
+    return c.json({
+      ok: true,
+      ...settings,
+    });
+  });
+
+  const handleSaveUserbotSettings = async (c: Context<HonoAppEnv>) => {
+    const owner = await resolveUserbotKeyOwner(c);
+    if (owner instanceof Response) return owner;
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = userbotSettingsSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid userbot offline settings payload.' }, 400);
+    }
+
+    const now = new Date().toISOString();
+    const nextSettings = {
+      offline_channel_id: parsed.data.offline_channel_id,
+      offline_post_ids: parseOfflinePostIds(parsed.data.offline_post_ids),
+      offline_minutes: parsed.data.offline_minutes,
+      autopilot: parsed.data.autopilot,
+      updated_at: now,
+    };
+
+    await c.env.DB.prepare(
+      'INSERT INTO settings (key, value, updated_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at'
+    )
+      .bind(`userbot_settings:${owner.userId}`, JSON.stringify(nextSettings), now)
+      .run();
+
+    return c.json({
+      ok: true,
+      ...nextSettings,
+    });
+  };
+
+  app.put('/api/userbot/settings', handleSaveUserbotSettings);
+  app.post('/api/userbot/settings', handleSaveUserbotSettings);
 
   // ==================== AUTH ROUTES ====================
 
