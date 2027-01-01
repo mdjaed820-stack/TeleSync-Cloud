@@ -81,6 +81,7 @@ export interface DispatchOutcome {
   sent: number;
   failed: number;
   skippedQuietHours?: boolean;
+  subscriptionExpired?: boolean;
   floodWaitTriggered: boolean;
   logsCreated: number;
   lastError?: string | null;
@@ -663,9 +664,103 @@ export async function dispatchSingleTask(
     .first<AccountDbRow>();
 
   const nowIso = new Date().toISOString();
+  const nowMs = Date.now();
   const nextRunIso = new Date(
-    Date.now() + Math.max(5, task.interval_minutes) * 60_000
+    nowMs + Math.max(5, task.interval_minutes) * 60_000
   ).toISOString();
+
+  // Verify user's 30-day subscription is active and unexpired before forwarding or copying posts
+  const owner = await env.DB.prepare(
+    'SELECT id, role, plan_status, plan_expires_at FROM users WHERE id = ?'
+  )
+    .bind(task.user_id)
+    .first<{
+      id: string;
+      role?: string;
+      plan_status?: string;
+      plan_expires_at?: string | null;
+    }>();
+
+  const expiresMs = owner?.plan_expires_at ? Date.parse(owner.plan_expires_at) : NaN;
+  const hasValidExpiry = Number.isFinite(expiresMs) && expiresMs > nowMs;
+  const isSubscriptionActive = Boolean(owner && owner.plan_status === 'active' && hasValidExpiry);
+
+  if (!isSubscriptionActive) {
+    const expiredReason =
+      '30-day subscription expired or inactive. Submit a 30-day renewal or ask admin to approve your plan to resume auto-posting.';
+    const nowSqlite = toSqliteUtc(new Date(nowMs));
+
+    await runDbBatch(env.DB, [
+      ...(owner && owner.plan_status === 'active'
+        ? [
+            env.DB.prepare('UPDATE users SET plan_status = ?, updated_at = ? WHERE id = ?').bind(
+              'expired',
+              nowIso,
+              task.user_id
+            ),
+          ]
+        : []),
+      env.DB.prepare(
+        "UPDATE autopost_tasks SET status = 'paused', last_error = ?, updated_at = ? WHERE user_id = ? AND status = 'active'"
+      ).bind(expiredReason, nowIso, task.user_id),
+      env.DB.prepare(
+        "UPDATE schedules SET status = 'paused', updated_at = ? WHERE user_id = ? AND status = 'active'"
+      ).bind(nowSqlite, task.user_id),
+    ]);
+
+    if (account) {
+      await env.DB.prepare(
+        `INSERT INTO post_logs (
+          id, user_id, task_id, account_id, target_chat_id, target_title,
+          dispatch_mode, transport, status, rendered_preview, anti_ban_delay_sec,
+          telegram_message_id, error_code, error_message, duration_ms, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      )
+        .bind(
+          generateId('log'),
+          task.user_id,
+          task.id,
+          account.id,
+          'subscription',
+          'Plan Verification',
+          task.mode,
+          account.account_type === 'bot' ? 'bot_api' : 'mtproto_bridge',
+          'skipped',
+          expiredReason,
+          0,
+          null,
+          'PLAN_EXPIRED',
+          expiredReason,
+          1,
+          nowIso
+        )
+        .run();
+    }
+
+    await logToDb(env.DB, {
+      level: 'warn',
+      category: 'dispatch',
+      userId: task.user_id,
+      message: 'Blocked auto-post dispatch because user 30-day subscription is inactive/expired',
+      meta: {
+        taskId: task.id,
+        planStatus: owner?.plan_status ?? 'missing',
+        planExpiresAt: owner?.plan_expires_at ?? null,
+      },
+    });
+
+    return {
+      taskId: task.id,
+      taskName: task.name,
+      attempted: 0,
+      sent: 0,
+      failed: 0,
+      subscriptionExpired: true,
+      floodWaitTriggered: false,
+      logsCreated: account ? 1 : 0,
+      lastError: expiredReason,
+    };
+  }
 
   // Respect Smart Quiet Hours window during scheduled runs
   if (!options?.ignoreQuietHours && task.quiet_hours_enabled === 1) {
@@ -1215,7 +1310,11 @@ export async function runScheduledCronDispatch(
 
     const nextSqlite = toSqliteUtc(nextDate);
     const nextIso = nextDate.toISOString();
-    const nextStatus = outcome.floodWaitTriggered ? 'flood_wait' : 'active';
+    const nextStatus = outcome.subscriptionExpired
+      ? 'paused'
+      : outcome.floodWaitTriggered
+        ? 'flood_wait'
+        : 'active';
 
     batchUpdates.push(
       env.DB.prepare(

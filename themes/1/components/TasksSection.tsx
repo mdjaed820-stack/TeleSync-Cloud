@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   Bookmark,
@@ -131,6 +131,8 @@ export default function TasksSection({
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [retryingGroupId, setRetryingGroupId] = useState<string | null>(null);
+  const [selectedTaskIds, setSelectedTaskIds] = useState<string[]>([]);
+  const [bulkLoading, setBulkLoading] = useState(false);
   const [feedback, setFeedback] = useState<{
     type: 'ok' | 'err';
     text: string;
@@ -604,6 +606,61 @@ export default function TasksSection({
     }
   }
 
+  const validSelectedIds = useMemo(() => {
+    const taskIdSet = new Set(tasks.map((t) => t.id));
+    return selectedTaskIds.filter((id) => taskIdSet.has(id));
+  }, [selectedTaskIds, tasks]);
+
+  const allTasksSelected = tasks.length > 0 && validSelectedIds.length === tasks.length;
+
+  function toggleSelectTask(taskId: string) {
+    setSelectedTaskIds((prev) =>
+      prev.includes(taskId) ? prev.filter((id) => id !== taskId) : [...prev, taskId]
+    );
+  }
+
+  function toggleSelectAllTasks() {
+    if (allTasksSelected) {
+      setSelectedTaskIds([]);
+    } else {
+      setSelectedTaskIds(tasks.map((t) => t.id));
+    }
+  }
+
+  async function handleBulkAction(action: 'pause' | 'resume' | 'delete') {
+    if (validSelectedIds.length === 0 || bulkLoading) return;
+    setBulkLoading(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{ ok: boolean; action: string; affected: number }>(
+        '/api/tasks/bulk',
+        token,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            action,
+            taskIds: validSelectedIds,
+          }),
+        }
+      );
+      setSelectedTaskIds([]);
+      const verb =
+        action === 'pause' ? 'Paused' : action === 'resume' ? 'Resumed' : 'Deleted';
+      setFeedback({
+        type: 'ok',
+        text: `${verb} ${res.affected} selected task${res.affected === 1 ? '' : 's'}.`,
+      });
+      await onRefresh();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : `Unable to ${action} selected tasks.`,
+      });
+    } finally {
+      setBulkLoading(false);
+    }
+  }
+
   const quietSummary = quietHoursEnabled
     ? `Active ${formatTime12h(activeStartTime)} – ${formatTime12h(activeEndTime)} ${getShortTimezoneTag(scheduleTimezone)} · ${activeDays.length === 7 ? 'Every day' : activeDays.map((d) => WEEKDAY_LABELS[d]).join(', ')}`
     : '24/7 continuous posting (Quiet Hours off)';
@@ -670,8 +727,72 @@ export default function TasksSection({
           </button>
         </ObsidianCard>
       ) : (
-        <div className="grid grid-cols-1 gap-4">
+        <div className="space-y-3">
+          {/* Bulk Selection Toolbar */}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl bg-[#0f111a] border border-white/10 px-4 py-2.5">
+            <label className="inline-flex items-center gap-2.5 text-xs font-medium text-zinc-300 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={allTasksSelected}
+                onChange={toggleSelectAllTasks}
+                aria-label="Select all auto-post tasks"
+                className="h-4 w-4 rounded border-white/20 bg-[#0b0c12] accent-cyan-400 cursor-pointer"
+              />
+              <span>
+                {validSelectedIds.length > 0
+                  ? `${validSelectedIds.length} of ${tasks.length} selected`
+                  : `Select all (${tasks.length})`}
+              </span>
+            </label>
+
+            {validSelectedIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={bulkLoading}
+                  onClick={() => handleBulkAction('pause')}
+                  className="px-3 py-1.5 min-h-[34px] rounded-lg border border-white/15 bg-[#0b0c12] hover:bg-white/5 disabled:opacity-50 text-xs font-semibold text-zinc-200 inline-flex items-center gap-1.5"
+                >
+                  {bulkLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Pause className="w-3.5 h-3.5" />
+                  )}
+                  Pause
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkLoading}
+                  onClick={() => handleBulkAction('resume')}
+                  className="px-3 py-1.5 min-h-[34px] rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-xs font-semibold text-emerald-300 inline-flex items-center gap-1.5"
+                >
+                  {bulkLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5" />
+                  )}
+                  Resume
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkLoading}
+                  onClick={() => handleBulkAction('delete')}
+                  className="px-3 py-1.5 min-h-[34px] rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-xs font-semibold text-rose-300 inline-flex items-center gap-1.5"
+                >
+                  {bulkLoading ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="w-3.5 h-3.5" />
+                  )}
+                  Delete
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 gap-4">
           {tasks.map((task, idx) => {
+            const isSelected = validSelectedIds.includes(task.id);
             const windowText =
               task.quiet_hours_enabled === 1
                 ? `${formatTime12h(task.active_start_time)} – ${formatTime12h(task.active_end_time)} ${getShortTimezoneTag(task.schedule_timezone)}`
@@ -703,10 +824,19 @@ export default function TasksSection({
                           : 'indigo'
                   }
                   hoverable
-                  className="p-5 sm:p-6 space-y-4"
+                  className={`p-5 sm:p-6 space-y-4 ${
+                    isSelected ? 'ring-1 ring-cyan-400/55 border-cyan-400/40' : ''
+                  }`}
                 >
                   <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
                     <div className="flex items-start gap-3 min-w-0">
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={() => toggleSelectTask(task.id)}
+                        aria-label={`Select ${task.name}`}
+                        className="mt-3 h-4 w-4 rounded border-white/20 bg-[#0b0c12] accent-cyan-400 cursor-pointer shrink-0"
+                      />
                       <span className="h-10 w-10 rounded-xl bg-indigo-500/15 border border-indigo-400/25 text-indigo-300 flex items-center justify-center shrink-0 mt-0.5">
                         <Repeat className="w-4 h-4" />
                       </span>
@@ -922,6 +1052,7 @@ export default function TasksSection({
               </ScrollReveal>
             );
           })}
+          </div>
         </div>
       )}
 

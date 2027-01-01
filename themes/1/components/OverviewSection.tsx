@@ -17,7 +17,14 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { formatIntervalLabel } from '@/lib/spintax';
-import type { AutopostTask, PostLog, TgAccountPublic, UserProfile } from '@/lib/types';
+import type {
+  AutopostTask,
+  Plan,
+  PostLog,
+  SubscriptionOrder,
+  TgAccountPublic,
+  UserProfile,
+} from '@/lib/types';
 import {
   LiveActivityTicker,
   ObsidianCard,
@@ -25,6 +32,7 @@ import {
   StatusPulseDot,
   formatRelativeTime,
 } from './ObsidianMotion';
+import SubscriptionPlanCard from './SubscriptionPlanCard';
 
 export type NavSectionId =
   | 'overview'
@@ -37,6 +45,7 @@ export type NavSectionId =
   | 'admin';
 
 interface OverviewSectionProps {
+  token?: string;
   user: UserProfile;
   usage: {
     accounts: number;
@@ -48,22 +57,29 @@ interface OverviewSectionProps {
   accounts: TgAccountPublic[];
   tasks: AutopostTask[];
   logs: PostLog[];
+  plans?: Plan[];
+  subscriptionOrders?: SubscriptionOrder[];
   summaryCopied?: boolean;
   onCopyStatusSummary?: () => void;
   onNavigate: (section: NavSectionId) => void;
   onCreateTaskClick: () => void;
+  onRefresh?: () => Promise<void>;
 }
 
 export default function OverviewSection({
+  token = '',
   user,
   usage,
   accounts,
   tasks,
   logs,
+  plans = [],
+  subscriptionOrders = [],
   summaryCopied = false,
   onCopyStatusSummary,
   onNavigate,
   onCreateTaskClick,
+  onRefresh,
 }: OverviewSectionProps) {
   const activeTasks = tasks.filter((t) => t.status === 'active').length;
   const floodWaitTasks = tasks.filter((t) => t.status === 'flood_wait').length;
@@ -353,8 +369,21 @@ export default function OverviewSection({
           </ScrollReveal>
         </div>
 
-        {/* Right: Plan Capacity & Quick Shortcuts */}
+        {/* Right: 30-Day Subscription, Plan Capacity & Quick Shortcuts */}
         <div className="lg:col-span-5 space-y-6">
+          {onRefresh && (
+            <ScrollReveal delayMs={20}>
+              <SubscriptionPlanCard
+                token={token}
+                user={user}
+                plans={plans}
+                subscriptionOrders={subscriptionOrders}
+                onRefresh={onRefresh}
+                onOpenBilling={() => onNavigate('billing')}
+              />
+            </ScrollReveal>
+          )}
+
           <ScrollReveal delayMs={40}>
             <ObsidianCard accent="violet" className="p-5 sm:p-6 space-y-4">
               <div className="flex items-center justify-between gap-3">

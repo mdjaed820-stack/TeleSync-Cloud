@@ -29,12 +29,13 @@ import type {
   PostLog,
   PostTemplate,
   SiteBranding,
+  SubscriptionOrder,
   TgAccountPublic,
   UserProfile,
 } from '@/lib/types';
 import AccountsSection from './AccountsSection';
 import AdminSection from './AdminSection';
-import AuthView from './AuthView';
+import AuthView, { type AuthMode } from './AuthView';
 import BillingSection from './BillingSection';
 import LiveInboxSection from './LiveInboxSection';
 import LogsSection from './LogsSection';
@@ -108,7 +109,15 @@ const DEFAULT_BRANDING: SiteBranding = {
   google_login_enabled: false,
 };
 
-export default function TeleSyncShell() {
+interface TeleSyncShellProps {
+  initialAuthModalOpen?: boolean;
+  initialAuthMode?: AuthMode;
+}
+
+export default function TeleSyncShell({
+  initialAuthModalOpen = false,
+  initialAuthMode,
+}: TeleSyncShellProps = {}) {
   // In-memory session token (never persisted in browser storage); Google OAuth uses HttpOnly session cookie
   const [token, setToken] = useState<string | null>(null);
   const [user, setUser] = useState<UserProfile | null>(null);
@@ -143,6 +152,7 @@ export default function TeleSyncShell() {
   const [logs, setLogs] = useState<PostLog[]>([]);
   const [plans, setPlans] = useState<Plan[]>([]);
   const [orders, setOrders] = useState<PaymentOrder[]>([]);
+  const [subscriptionOrders, setSubscriptionOrders] = useState<SubscriptionOrder[]>([]);
   const [gatewayConfigured, setGatewayConfigured] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [workspaceLoaded, setWorkspaceLoaded] = useState(false);
@@ -189,10 +199,12 @@ export default function TeleSyncShell() {
           apiRequest<{ tasks: AutopostTask[] }>('/api/tasks', activeToken),
           apiRequest<{ templates: PostTemplate[] }>('/api/templates', activeToken),
           apiRequest<{ logs: PostLog[] }>('/api/logs', activeToken),
-          apiRequest<{ plans: Plan[]; orders: PaymentOrder[]; gatewayConfigured: boolean }>(
-            '/api/billing/plans',
-            activeToken
-          ),
+          apiRequest<{
+            plans: Plan[];
+            orders: PaymentOrder[];
+            subscriptionOrders?: SubscriptionOrder[];
+            gatewayConfigured: boolean;
+          }>('/api/billing/plans', activeToken),
           apiRequest<{ branding?: SiteBranding }>('/api/public/branding', null).catch(() => ({
             branding: undefined,
           })),
@@ -206,6 +218,7 @@ export default function TeleSyncShell() {
       setLogs(logsRes.logs);
       setPlans(billingRes.plans);
       setOrders(billingRes.orders);
+      setSubscriptionOrders(billingRes.subscriptionOrders || []);
       setGatewayConfigured(billingRes.gatewayConfigured);
       if (brandRes.branding) {
         setBranding(brandRes.branding);
@@ -306,6 +319,7 @@ export default function TeleSyncShell() {
     setTemplates([]);
     setLogs([]);
     setOrders([]);
+    setSubscriptionOrders([]);
     setMobileDrawerOpen(false);
     setCommandBarOpen(false);
   }
@@ -382,6 +396,8 @@ export default function TeleSyncShell() {
         hasAdmin={authStatus.hasAdmin}
         adminPasscodeConfigured={authStatus.adminPasscodeConfigured}
         branding={branding}
+        defaultModalOpen={initialAuthModalOpen}
+        defaultMode={initialAuthMode}
         onAuthenticated={handleAuthenticated}
         onGoogleAuthenticated={handleGoogleAuthenticated}
       />
@@ -688,11 +704,14 @@ export default function TeleSyncShell() {
             >
               {activeNav === 'overview' && (
                 <OverviewSection
+                  token={activeTokenStr}
                   user={user}
                   usage={usage}
                   accounts={accounts}
                   tasks={tasks}
                   logs={logs}
+                  plans={plans}
+                  subscriptionOrders={subscriptionOrders}
                   summaryCopied={summaryCopiedToast}
                   onCopyStatusSummary={handleCopyStatusSummary}
                   onNavigate={handleSelectNav}
@@ -700,6 +719,7 @@ export default function TeleSyncShell() {
                     setActiveNav('tasks');
                     setOpenCreateTaskModal(true);
                   }}
+                  onRefresh={() => refreshWorkspace(token)}
                 />
               )}
 
@@ -766,6 +786,7 @@ export default function TeleSyncShell() {
                   branding={branding}
                   plans={plans}
                   orders={orders}
+                  subscriptionOrders={subscriptionOrders}
                   gatewayConfigured={gatewayConfigured}
                   onRefresh={() => refreshWorkspace(token)}
                 />

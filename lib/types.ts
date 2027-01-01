@@ -1,5 +1,7 @@
 export type UserRole = 'user' | 'admin';
 export type UserStatus = 'active' | 'suspended';
+export type PlanStatus = 'active' | 'pending' | 'expired';
+export type SubscriptionOrderStatus = 'pending' | 'approved' | 'rejected';
 export type AccountType = 'bot' | 'mtproto';
 export type AccountStatus = 'connected' | 'flood_wait' | 'error' | 'disconnected';
 export type SourceType = 'channel' | 'bot' | 'saved_messages';
@@ -69,10 +71,32 @@ export interface UserProfile {
   display_name: string;
   role: UserRole;
   plan_id: string;
+  plan_name?: string;
+  plan_status?: PlanStatus;
+  plan_started_at?: string | null;
+  last_payment_ref?: string | null;
+  days_remaining?: number;
   status: UserStatus;
   plan_expires_at: string | null;
   created_at: string;
   plan?: Plan;
+}
+
+export interface SubscriptionOrder {
+  id: string;
+  user_id: string;
+  user_email?: string;
+  user_display_name?: string;
+  plan_id: string;
+  plan_name: string;
+  duration_days: number;
+  amount: number;
+  trx_id: string;
+  note: string;
+  status: SubscriptionOrderStatus;
+  reviewed_by: string | null;
+  reviewed_at: string | null;
+  created_at: string;
 }
 
 export interface TgAccountPublic {

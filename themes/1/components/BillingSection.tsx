@@ -11,8 +11,15 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '@/lib/api-client';
 import { formatIntervalLabel } from '@/lib/spintax';
-import type { PaymentOrder, Plan, SiteBranding, UserProfile } from '@/lib/types';
+import type {
+  PaymentOrder,
+  Plan,
+  SiteBranding,
+  SubscriptionOrder,
+  UserProfile,
+} from '@/lib/types';
 import { ObsidianCard, ScrollReveal } from './ObsidianMotion';
+import SubscriptionPlanCard from './SubscriptionPlanCard';
 
 interface BillingSectionProps {
   token: string;
@@ -20,6 +27,7 @@ interface BillingSectionProps {
   branding: SiteBranding;
   plans: Plan[];
   orders: PaymentOrder[];
+  subscriptionOrders?: SubscriptionOrder[];
   gatewayConfigured: boolean;
   onRefresh: () => Promise<void>;
 }
@@ -30,6 +38,7 @@ export default function BillingSection({
   branding,
   plans,
   orders,
+  subscriptionOrders = [],
   gatewayConfigured,
   onRefresh,
 }: BillingSectionProps) {
@@ -97,6 +106,15 @@ export default function BillingSection({
 
   return (
     <div className="space-y-6">
+      {/* 30-Day Subscription & Direct Support / Donate Card */}
+      <SubscriptionPlanCard
+        token={token}
+        user={user}
+        plans={plans}
+        subscriptionOrders={subscriptionOrders}
+        onRefresh={onRefresh}
+      />
+
       {/* Plan & Branded Checkout Banner */}
       <ObsidianCard
         accent="indigo"

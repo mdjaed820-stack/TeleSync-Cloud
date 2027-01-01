@@ -37,6 +37,7 @@ import type {
   PaymentOrder,
   Plan,
   PlatformSettings,
+  SubscriptionOrder,
   TakaPulsePaymentSettings,
   UserProfile,
 } from '@/lib/types';
@@ -77,11 +78,12 @@ interface AdminOverviewData {
     last_error: string | null;
   }>;
   orders: PaymentOrder[];
+  subscriptionOrders: SubscriptionOrder[];
   plans: Plan[];
   users: Array<UserProfile & { plan_name: string }>;
 }
 
-type AdminTab = 'health' | 'users' | 'plans' | 'orders' | 'logs' | 'settings';
+type AdminTab = 'health' | 'users' | 'subscriptions' | 'plans' | 'orders' | 'logs' | 'settings';
 type SettingsSubTab =
   | 'branding'
   | 'google_login'
@@ -146,6 +148,8 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
   const [probingBridge, setProbingBridge] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [savingPlanId, setSavingPlanId] = useState<string | null>(null);
+  const [processingSubOrderId, setProcessingSubOrderId] = useState<string | null>(null);
+  const [updatingSubUserId, setUpdatingSubUserId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
 
   const loadAdmin = useCallback(async () => {
@@ -284,6 +288,79 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
         type: 'err',
         text: err instanceof Error ? err.message : 'Unable to update user.',
       });
+    }
+  }
+
+  async function handleApproveSubscription(orderId: string) {
+    setProcessingSubOrderId(orderId);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/admin/subscriptions/${orderId}/approve`, token, {
+        method: 'POST',
+      });
+      setFeedback({ type: 'ok', text: 'Approved 30-day subscription request.' });
+      await loadAdmin();
+      await onRefreshParent();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to approve subscription request.',
+      });
+    } finally {
+      setProcessingSubOrderId(null);
+    }
+  }
+
+  async function handleRejectSubscription(orderId: string) {
+    setProcessingSubOrderId(orderId);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/admin/subscriptions/${orderId}/reject`, token, {
+        method: 'POST',
+      });
+      setFeedback({ type: 'ok', text: 'Rejected subscription request.' });
+      await loadAdmin();
+      await onRefreshParent();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to reject subscription request.',
+      });
+    } finally {
+      setProcessingSubOrderId(null);
+    }
+  }
+
+  async function handleUserSubscriptionAction(
+    targetUser: UserProfile,
+    action: 'extend_30d' | 'activate' | 'expire'
+  ) {
+    setUpdatingSubUserId(targetUser.id);
+    setFeedback(null);
+    try {
+      await apiRequest(`/api/admin/users/${targetUser.id}/subscription`, token, {
+        method: 'POST',
+        body: JSON.stringify({
+          action,
+          planId: targetUser.plan_id,
+        }),
+      });
+      const actionLabel =
+        action === 'extend_30d'
+          ? 'Extended +30 days'
+          : action === 'activate'
+            ? 'Activated 30-day plan'
+            : 'Expired subscription';
+      setFeedback({ type: 'ok', text: `${actionLabel} for ${targetUser.email}.` });
+      await loadAdmin();
+      await onRefreshParent();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to update user subscription.',
+      });
+    } finally {
+      setUpdatingSubUserId(null);
     }
   }
 
@@ -518,9 +595,17 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
     }
   }
 
+  const pendingSubCount = (data?.subscriptionOrders || []).filter(
+    (s) => s.status === 'pending'
+  ).length;
+
   const tabs: Array<{ id: AdminTab; label: string }> = [
     { id: 'health', label: 'Global Health' },
     { id: 'users', label: 'Users' },
+    {
+      id: 'subscriptions',
+      label: pendingSubCount > 0 ? `Subscriptions (${pendingSubCount})` : 'Subscriptions',
+    },
     { id: 'plans', label: 'Plans' },
     { id: 'orders', label: 'TakaPulse Orders' },
     { id: 'logs', label: 'Logs' },
@@ -855,66 +940,217 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                       <tr className="bg-white/[0.03] border-b border-white/10 text-[11px] font-semibold text-zinc-400">
                         <th className="py-3.5 px-4">User</th>
                         <th className="py-3.5 px-4">Plan</th>
+                        <th className="py-3.5 px-4">30-Day Subscription</th>
                         <th className="py-3.5 px-4">Role</th>
-                        <th className="py-3.5 px-4">Status</th>
+                        <th className="py-3.5 px-4">Account</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#1A1D29]">
-                      {data.users.map((u) => (
-                        <tr key={u.id} className="hover:bg-white/[0.02] transition-colors">
-                          <td className="py-3 px-4">
-                            <p className="font-semibold text-white">{u.display_name}</p>
-                            <p className="text-zinc-400 font-mono text-[11px]">{u.email}</p>
-                          </td>
-                          <td className="py-3 px-4">
-                            <select
-                              aria-label={`Plan for ${u.email}`}
-                              value={u.plan_id}
-                              onChange={(e) => handleUpdateUser(u, { planId: e.target.value })}
-                              className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                            >
-                              {data.plans.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name}
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="py-3 px-4">
-                            <select
-                              aria-label={`Role for ${u.email}`}
-                              value={u.role}
-                              onChange={(e) =>
-                                handleUpdateUser(u, { role: e.target.value as 'user' | 'admin' })
-                              }
-                              className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                            >
-                              <option value="user">User</option>
-                              <option value="admin">Admin</option>
-                            </select>
-                          </td>
-                          <td className="py-3 px-4">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handleUpdateUser(u, {
-                                  status: u.status === 'active' ? 'suspended' : 'active',
-                                })
-                              }
-                              className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors active:scale-[0.98] ${
-                                u.status === 'active'
-                                  ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                                  : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                              }`}
-                            >
-                              {u.status === 'active' ? 'Active' : 'Suspended'}
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
+                      {data.users.map((u) => {
+                        const subStatus = u.plan_status || 'expired';
+                        const daysLeft = u.days_remaining ?? 0;
+                        const isUpdatingSub = updatingSubUserId === u.id;
+                        return (
+                          <tr key={u.id} className="hover:bg-white/[0.02] transition-colors">
+                            <td className="py-3 px-4">
+                              <p className="font-semibold text-white">{u.display_name}</p>
+                              <p className="text-zinc-400 font-mono text-[11px]">{u.email}</p>
+                            </td>
+                            <td className="py-3 px-4">
+                              <select
+                                aria-label={`Plan for ${u.email}`}
+                                value={u.plan_id}
+                                onChange={(e) => handleUpdateUser(u, { planId: e.target.value })}
+                                className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                              >
+                                {data.plans.map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {p.name}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="space-y-1.5">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <span
+                                    className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                                      subStatus === 'active'
+                                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                        : subStatus === 'pending'
+                                          ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                                          : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                                    }`}
+                                  >
+                                    {subStatus}
+                                  </span>
+                                  <span className="font-mono text-[11px] text-zinc-300 tabular-nums">
+                                    {daysLeft}d left
+                                  </span>
+                                  {u.plan_expires_at && (
+                                    <span className="text-[11px] text-zinc-500">
+                                      ({new Date(u.plan_expires_at).toLocaleDateString()})
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <button
+                                    type="button"
+                                    disabled={isUpdatingSub}
+                                    onClick={() => handleUserSubscriptionAction(u, 'extend_30d')}
+                                    className="px-2 py-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 text-[11px] font-semibold text-cyan-300 whitespace-nowrap"
+                                  >
+                                    +30d
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isUpdatingSub}
+                                    onClick={() => handleUserSubscriptionAction(u, 'activate')}
+                                    className="px-2 py-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-[11px] font-semibold text-emerald-300 whitespace-nowrap"
+                                  >
+                                    Activate
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={isUpdatingSub}
+                                    onClick={() => handleUserSubscriptionAction(u, 'expire')}
+                                    className="px-2 py-1 rounded-md border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-[11px] font-semibold text-rose-300 whitespace-nowrap"
+                                  >
+                                    Expire
+                                  </button>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4">
+                              <select
+                                aria-label={`Role for ${u.email}`}
+                                value={u.role}
+                                onChange={(e) =>
+                                  handleUpdateUser(u, { role: e.target.value as 'user' | 'admin' })
+                                }
+                                className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                              >
+                                <option value="user">User</option>
+                                <option value="admin">Admin</option>
+                              </select>
+                            </td>
+                            <td className="py-3 px-4">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateUser(u, {
+                                    status: u.status === 'active' ? 'suspended' : 'active',
+                                  })
+                                }
+                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors active:scale-[0.98] ${
+                                  u.status === 'active'
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                                }`}
+                              >
+                                {u.status === 'active' ? 'Active' : 'Suspended'}
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
+              </ObsidianCard>
+            </ScrollReveal>
+          )}
+
+          {tab === 'subscriptions' && (
+            <ScrollReveal>
+              <ObsidianCard accent="cyan" className="overflow-hidden">
+                <div className="px-5 py-4 border-b border-white/10 flex items-center justify-between gap-3">
+                  <div>
+                    <h3 className="text-sm font-semibold text-white">
+                      30-Day Plan &amp; Support Requests
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5">
+                      Approve user Transaction IDs to grant or extend 30 days of workspace access
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => loadAdmin()}
+                    className="text-xs font-semibold text-cyan-300 hover:text-cyan-200 inline-flex items-center gap-1.5"
+                  >
+                    <RefreshCw className="w-3.5 h-3.5" />
+                    Refresh
+                  </button>
+                </div>
+
+                {(data.subscriptionOrders || []).length === 0 ? (
+                  <p className="p-6 text-xs text-zinc-400">
+                    No 30-day plan or support requests submitted yet.
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#1A1D29]">
+                    {(data.subscriptionOrders || []).map((ord) => {
+                      const busy = processingSubOrderId === ord.id;
+                      return (
+                        <div
+                          key={ord.id}
+                          className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs hover:bg-white/[0.02] transition-colors"
+                        >
+                          <div className="space-y-1 min-w-0">
+                            <p className="font-semibold text-white">
+                              {ord.user_display_name || ord.user_email || ord.user_id} ·{' '}
+                              <span className="text-cyan-300">{ord.plan_name}</span> ·{' '}
+                              <span className="font-mono tabular-nums text-emerald-300">
+                                ৳{ord.amount.toLocaleString()}
+                              </span>
+                            </p>
+                            <p className="font-mono text-[11px] text-zinc-400 truncate">
+                              {ord.user_email} · TrxID: {ord.trx_id} ·{' '}
+                              {new Date(ord.created_at).toLocaleString()}
+                            </p>
+                            {ord.note && (
+                              <p className="text-[11px] text-zinc-300">Note: {ord.note}</p>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            {ord.status === 'pending' ? (
+                              <>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleApproveSubscription(ord.id)}
+                                  className="px-3 py-1.5 min-h-[34px] rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold inline-flex items-center gap-1.5 whitespace-nowrap"
+                                >
+                                  {busy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                                  Approve (+30 Days)
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={busy}
+                                  onClick={() => handleRejectSubscription(ord.id)}
+                                  className="px-3 py-1.5 min-h-[34px] rounded-lg border border-rose-500/35 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-rose-300 text-xs font-semibold whitespace-nowrap"
+                                >
+                                  Reject
+                                </button>
+                              </>
+                            ) : (
+                              <span
+                                className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-semibold capitalize whitespace-nowrap ${
+                                  ord.status === 'approved'
+                                    ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-300'
+                                    : 'border-rose-500/25 bg-rose-500/10 text-rose-300'
+                                }`}
+                              >
+                                {ord.status}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </ObsidianCard>
             </ScrollReveal>
           )}

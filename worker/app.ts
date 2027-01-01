@@ -42,11 +42,13 @@ import type {
   MediaType,
   PaymentOrder,
   Plan,
+  PlanStatus,
   PostLog,
   PostTemplate,
   ScheduleRow,
   ScheduleType,
   SiteBranding,
+  SubscriptionOrder,
   SystemLog,
   TargetGroup,
   TelegramChatFolder,
@@ -194,6 +196,25 @@ const updateTaskSchema = createTaskSchema.omit({ accountId: true }).extend({
 
 const checkoutSchema = z.object({
   planId: z.string().trim().min(2).max(64),
+});
+
+const bulkTasksSchema = z.object({
+  action: z.enum(['pause', 'resume', 'delete']),
+  taskIds: z.array(z.string().trim().min(2).max(80)).min(1).max(100),
+});
+
+const subscriptionRequestSchema = z.object({
+  planId: z.string().trim().min(2).max(64).default('plan_pro'),
+  planName: z.string().trim().min(2).max(80).default('30-Day Pro Plan'),
+  amount: z.number().int().min(1).max(1_000_000),
+  trxId: z.string().trim().min(3).max(120),
+  note: z.string().trim().max(240).optional().default(''),
+});
+
+const adminUserSubscriptionSchema = z.object({
+  action: z.enum(['extend_30d', 'activate', 'expire']),
+  planId: z.string().trim().min(2).max(64).optional(),
+  planName: z.string().trim().min(2).max(80).optional(),
 });
 
 const adminUpdateUserSchema = z.object({
@@ -664,20 +685,89 @@ async function loadTakaPulseRuntimeConfig(c: Context<HonoAppEnv>): Promise<{
   };
 }
 
+const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+
+function computeDaysRemaining(planExpiresAt: string | null | undefined): number {
+  if (!planExpiresAt) return 0;
+  const expiresMs = Date.parse(planExpiresAt);
+  if (!Number.isFinite(expiresMs)) return 0;
+  const diff = expiresMs - Date.now();
+  if (diff <= 0) return 0;
+  return Math.max(1, Math.ceil(diff / 86_400_000));
+}
+
+function computeExtendedExpiryIso(currentExpiresAt: string | null | undefined, days = 30): string {
+  const nowMs = Date.now();
+  const currentMs = currentExpiresAt ? Date.parse(currentExpiresAt) : NaN;
+  const baseMs = Number.isFinite(currentMs) && currentMs > nowMs ? currentMs : nowMs;
+  return new Date(baseMs + Math.max(1, days) * 86_400_000).toISOString();
+}
+
+function resolveEffectivePlanStatus(user: {
+  plan_status?: string | null;
+  plan_expires_at?: string | null;
+}): PlanStatus {
+  const raw = user.plan_status;
+  const expiresMs = user.plan_expires_at ? Date.parse(user.plan_expires_at) : NaN;
+  const hasFutureExpiry = Number.isFinite(expiresMs) && expiresMs > Date.now();
+  if (raw === 'active' && hasFutureExpiry) return 'active';
+  if (raw === 'pending') return 'pending';
+  return 'expired';
+}
+
+async function syncUserSubscriptionState(
+  db: HonoAppEnv['Bindings']['DB'],
+  userRow: UserDbRow
+): Promise<PlanStatus> {
+  const effectiveStatus = resolveEffectivePlanStatus(userRow);
+  const nowIso = new Date().toISOString();
+
+  if (userRow.plan_status === 'active' && effectiveStatus === 'expired') {
+    const expiredReason =
+      '30-day subscription expired — renew your 30-day plan to resume auto-posting.';
+    const nowSqlite = toSqliteUtc();
+    await runDbBatch(db, [
+      db.prepare('UPDATE users SET plan_status = ?, updated_at = ? WHERE id = ?').bind(
+        'expired',
+        nowIso,
+        userRow.id
+      ),
+      db.prepare(
+        "UPDATE autopost_tasks SET status = 'paused', last_error = ?, updated_at = ? WHERE user_id = ? AND status = 'active'"
+      ).bind(expiredReason, nowIso, userRow.id),
+      db.prepare(
+        "UPDATE schedules SET status = 'paused', updated_at = ? WHERE user_id = ? AND status = 'active'"
+      ).bind(nowSqlite, userRow.id),
+    ]);
+  }
+  return effectiveStatus;
+}
+
 async function loadUserWithPlan(c: Context<HonoAppEnv>, userId: string): Promise<UserProfile | null> {
   const user = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
     .bind(userId)
     .first<UserDbRow>();
   if (!user) return null;
+
+  const effectiveStatus = await syncUserSubscriptionState(c.env.DB, user);
   const plan = await c.env.DB.prepare('SELECT * FROM plans WHERE id = ?')
     .bind(user.plan_id)
     .first<Plan>();
+
+  const daysRemaining =
+    effectiveStatus === 'active' ? computeDaysRemaining(user.plan_expires_at) : 0;
+
   return {
     id: user.id,
     email: user.email,
     display_name: user.display_name,
     role: user.role,
     plan_id: user.plan_id,
+    plan_name: user.plan_name || plan?.name || 'Free',
+    plan_status: effectiveStatus,
+    plan_started_at: user.plan_started_at ?? null,
+    last_payment_ref: user.last_payment_ref ?? null,
+    days_remaining: daysRemaining,
     status: user.status,
     plan_expires_at: user.plan_expires_at,
     created_at: user.created_at,
@@ -769,7 +859,7 @@ function maskPhone(phone: string): string {
 export function createHonoApp() {
   const app = new Hono<HonoAppEnv>();
 
-  // Enforce Cache-Control: no-store across private APIs; allow lightweight caching on public/static endpoints
+  // Enforce Cache-Control: no-store across dynamic API/user/group routes; allow lightweight caching only on public/static assets
   app.use('/api/*', async (c: Context<HonoAppEnv>, next) => {
     await next();
     const path = c.req.path;
@@ -788,19 +878,19 @@ export function createHonoApp() {
     c.header('Access-Control-Allow-Origin', '*');
     c.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
     c.header('Access-Control-Allow-Headers', 'Content-Type');
-    c.header('Cache-Control', 'public, max-age=300');
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     return c.body(null, 204);
   });
 
   app.get('/api/releases', (c: Context<HonoAppEnv>) => {
     c.header('Access-Control-Allow-Origin', '*');
     c.header('Access-Control-Allow-Methods', 'GET, OPTIONS');
-    c.header('Cache-Control', 'public, max-age=300');
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     return c.json(releasesFeed);
   });
 
   app.get('/api/health', (c: Context<HonoAppEnv>) => {
-    c.header('Cache-Control', 'public, max-age=10');
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     return c.json({ ok: true, service: 'TeleSync Cloud', timestamp: new Date().toISOString() });
   });
 
@@ -809,7 +899,7 @@ export function createHonoApp() {
       loadSiteBranding(c),
       resolveSiteOrigin(c),
     ]);
-    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    c.header('Cache-Control', 'public, max-age=60, stale-while-revalidate=120');
     return c.json({ branding, detectedOrigin });
   });
 
@@ -835,7 +925,7 @@ export function createHonoApp() {
     const headers: Record<string, string> = {
       'Content-Type': contentType,
       'X-Content-Type-Options': 'nosniff',
-      'Cache-Control': 'public, max-age=3600',
+      'Cache-Control': 'public, max-age=60, stale-while-revalidate=120',
     };
     if (contentType === 'image/svg+xml') {
       headers['Content-Security-Policy'] = "sandbox; default-src 'none'; style-src 'unsafe-inline'";
@@ -1078,7 +1168,7 @@ export function createHonoApp() {
         userId = generateId('usr');
         const randomPasswordHash = await hashPassword(`${generateId('gp')}${generateId('gp')}`);
         await c.env.DB.prepare(
-          'INSERT INTO users (id, email, display_name, password_hash, role, plan_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+          'INSERT INTO users (id, email, display_name, password_hash, role, plan_id, plan_name, plan_status, plan_started_at, plan_expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
         )
           .bind(
             userId,
@@ -1087,6 +1177,10 @@ export function createHonoApp() {
             randomPasswordHash,
             'user',
             'plan_free',
+            'Free',
+            'expired',
+            null,
+            null,
             'active',
             now,
             now
@@ -1149,7 +1243,7 @@ export function createHonoApp() {
     const passwordHash = await hashPassword(parsed.data.password);
 
     await c.env.DB.prepare(
-      'INSERT INTO users (id, email, display_name, password_hash, role, plan_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO users (id, email, display_name, password_hash, role, plan_id, plan_name, plan_status, plan_started_at, plan_expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
       .bind(
         userId,
@@ -1158,6 +1252,10 @@ export function createHonoApp() {
         passwordHash,
         'user',
         'plan_free',
+        'Free',
+        'expired',
+        null,
+        null,
         'active',
         now,
         now
@@ -1201,11 +1299,12 @@ export function createHonoApp() {
     }
 
     const now = new Date().toISOString();
+    const adminExpiresAt = new Date(Date.now() + 365 * 86_400_000).toISOString();
     const userId = generateId('adm');
     const passwordHash = await hashPassword(parsed.data.password);
 
     await c.env.DB.prepare(
-      'INSERT INTO users (id, email, display_name, password_hash, role, plan_id, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO users (id, email, display_name, password_hash, role, plan_id, plan_name, plan_status, plan_started_at, plan_expires_at, status, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
       .bind(
         userId,
@@ -1214,6 +1313,10 @@ export function createHonoApp() {
         passwordHash,
         'admin',
         'plan_agency',
+        'Agency Scale',
+        'active',
+        now,
+        adminExpiresAt,
         'active',
         now,
         now
@@ -3388,6 +3491,123 @@ export function createHonoApp() {
     return c.json({ outcome });
   });
 
+  app.post('/api/tasks/bulk', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = bulkTasksSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Select at least one task and a valid bulk action.' }, 400);
+    }
+
+    const uniqueIds = Array.from(new Set(parsed.data.taskIds));
+    const action = parsed.data.action;
+    const now = new Date().toISOString();
+    const nowSqlite = toSqliteUtc();
+    const stmts: ReturnType<HonoAppEnv['Bindings']['DB']['prepare']>[] = [];
+    let affected = 0;
+
+    for (const taskId of uniqueIds) {
+      const task =
+        auth.role === 'admin'
+          ? await c.env.DB.prepare('SELECT * FROM autopost_tasks WHERE id = ?')
+              .bind(taskId)
+              .first<Record<string, unknown>>()
+          : await c.env.DB.prepare('SELECT * FROM autopost_tasks WHERE id = ? AND user_id = ?')
+              .bind(taskId, auth.id)
+              .first<Record<string, unknown>>();
+
+      if (!task) continue;
+      affected += 1;
+
+      if (action === 'delete') {
+        stmts.push(
+          c.env.DB.prepare('DELETE FROM schedules WHERE task_id = ? AND user_id = ?').bind(
+            taskId,
+            String(task.user_id)
+          ),
+          c.env.DB.prepare('DELETE FROM autopost_tasks WHERE id = ? AND user_id = ?').bind(
+            taskId,
+            String(task.user_id)
+          )
+        );
+        continue;
+      }
+
+      const nextStatus = action === 'pause' ? 'paused' : 'active';
+      const existingSchedule = await c.env.DB.prepare('SELECT * FROM schedules WHERE task_id = ?')
+        .bind(taskId)
+        .first<ScheduleRow>();
+      const schedType: ScheduleType = existingSchedule?.schedule_type || 'interval';
+      const intervalMins =
+        existingSchedule?.interval_minutes || Math.max(1, Number(task.interval_minutes || 15));
+      const dailyTime = existingSchedule?.daily_time ?? null;
+      const tz =
+        existingSchedule?.timezone || normalizeTimezone(String(task.schedule_timezone || 'UTC'));
+      const cronSlot =
+        existingSchedule?.cron_slot ||
+        computeCronSlot({
+          scheduleType: schedType,
+          intervalMinutes: intervalMins,
+          dailyTime,
+          timezone: tz,
+        });
+      const nextDate = computeNextRunAt({
+        scheduleType: schedType,
+        intervalMinutes: intervalMins,
+        dailyTime,
+        timezone: tz,
+      });
+      const nextRunIso = nextDate.toISOString();
+      const nextRunSqlite = toSqliteUtc(nextDate);
+
+      stmts.push(
+        c.env.DB.prepare(
+          'UPDATE autopost_tasks SET status = ?, last_error = ?, next_run_at = ?, updated_at = ? WHERE id = ?'
+        ).bind(
+          nextStatus,
+          nextStatus === 'active' ? null : task.last_error ?? null,
+          nextRunIso,
+          now,
+          taskId
+        ),
+        c.env.DB.prepare(
+          `INSERT INTO schedules (
+            id, task_id, user_id, schedule_type, interval_minutes, daily_time, timezone, cron_slot, status, next_run_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(task_id) DO UPDATE SET
+            schedule_type = excluded.schedule_type,
+            interval_minutes = excluded.interval_minutes,
+            daily_time = excluded.daily_time,
+            timezone = excluded.timezone,
+            cron_slot = excluded.cron_slot,
+            status = excluded.status,
+            next_run_at = excluded.next_run_at,
+            updated_at = excluded.updated_at`
+        ).bind(
+          existingSchedule?.id || generateId('sch'),
+          taskId,
+          String(task.user_id || auth.id),
+          schedType,
+          intervalMins,
+          dailyTime,
+          tz,
+          cronSlot,
+          nextStatus,
+          nextRunSqlite,
+          nowSqlite
+        )
+      );
+    }
+
+    if (stmts.length > 0) {
+      await runDbBatch(c.env.DB, stmts);
+    }
+
+    return c.json({ ok: true, action, affected });
+  });
+
   app.delete('/api/tasks/:id', async (c: Context<HonoAppEnv>) => {
     const auth = await requireAuth(c);
     if (auth instanceof Response) return auth;
@@ -3454,17 +3674,125 @@ export function createHonoApp() {
     return c.json({ logs });
   });
 
+  // ==================== DIRECT 30-DAY SUBSCRIPTION & SUPPORT REQUESTS ====================
+
+  app.get('/api/subscription', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const ordersRes = await c.env.DB.prepare(
+      'SELECT * FROM subscription_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 20'
+    )
+      .bind(auth.id)
+      .all<SubscriptionOrder>();
+
+    return c.json({
+      subscription: {
+        plan_id: auth.plan_id,
+        plan_name: auth.plan_name || auth.plan?.name || 'Free',
+        plan_status: auth.plan_status || 'expired',
+        plan_started_at: auth.plan_started_at ?? null,
+        plan_expires_at: auth.plan_expires_at ?? null,
+        last_payment_ref: auth.last_payment_ref ?? null,
+        days_remaining: auth.days_remaining ?? 0,
+      },
+      orders: ordersRes.results || [],
+    });
+  });
+
+  app.post('/api/subscription/request', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireAuth(c);
+    if (auth instanceof Response) return auth;
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = subscriptionRequestSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: 'Please enter a valid payment/donation amount and Transaction ID (TrxID).' },
+        400
+      );
+    }
+
+    const planRow = await c.env.DB.prepare('SELECT * FROM plans WHERE id = ? OR slug = ?')
+      .bind(parsed.data.planId, parsed.data.planId)
+      .first<Plan>();
+    const resolvedPlanId = planRow?.id || 'plan_pro';
+    const resolvedPlanName = parsed.data.planName || planRow?.name || '30-Day Pro Plan';
+
+    const orderId = generateId('sub');
+    const now = new Date().toISOString();
+    const keepActiveIfActive = auth.plan_status === 'active' && (auth.days_remaining ?? 0) > 0;
+
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        `INSERT INTO subscription_orders (
+          id, user_id, plan_id, plan_name, duration_days, amount, trx_id, note, status, reviewed_by, reviewed_at, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?)`
+      ).bind(
+        orderId,
+        auth.id,
+        resolvedPlanId,
+        resolvedPlanName,
+        30,
+        parsed.data.amount,
+        parsed.data.trxId,
+        parsed.data.note || '',
+        'pending',
+        now
+      ),
+      c.env.DB.prepare(
+        'UPDATE users SET plan_status = ?, last_payment_ref = ?, updated_at = ? WHERE id = ?'
+      ).bind(keepActiveIfActive ? 'active' : 'pending', parsed.data.trxId, now, auth.id),
+    ]);
+
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: auth.id,
+      message: 'User submitted 30-day plan / support request',
+      meta: {
+        orderId,
+        planId: resolvedPlanId,
+        amount: parsed.data.amount,
+        trxId: parsed.data.trxId,
+      },
+    });
+
+    const updatedUser = await loadUserWithPlan(c, auth.id);
+    const createdOrder: SubscriptionOrder = {
+      id: orderId,
+      user_id: auth.id,
+      plan_id: resolvedPlanId,
+      plan_name: resolvedPlanName,
+      duration_days: 30,
+      amount: parsed.data.amount,
+      trx_id: parsed.data.trxId,
+      note: parsed.data.note || '',
+      status: 'pending',
+      reviewed_by: null,
+      reviewed_at: null,
+      created_at: now,
+    };
+
+    return c.json({ ok: true, order: createdOrder, user: updatedUser }, 201);
+  });
+
   // ==================== CENTRAL TAKAPULSE PAYMENT GATEWAY ====================
 
   app.get('/api/billing/plans', async (c: Context<HonoAppEnv>) => {
     const auth = await requireAuth(c);
     if (auth instanceof Response) return auth;
 
-    const [plansRes, ordersRes, tp] = await Promise.all([
+    const [plansRes, ordersRes, subOrdersRes, tp] = await Promise.all([
       c.env.DB.prepare('SELECT * FROM plans WHERE is_active = 1 ORDER BY price_bdt ASC').all<Plan>(),
       c.env.DB.prepare('SELECT * FROM payment_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 30')
         .bind(auth.id)
         .all<PaymentOrder>(),
+      c.env.DB.prepare(
+        'SELECT * FROM subscription_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 20'
+      )
+        .bind(auth.id)
+        .all<SubscriptionOrder>(),
       loadTakaPulseRuntimeConfig(c),
     ]);
 
@@ -3477,6 +3805,7 @@ export function createHonoApp() {
         ...o,
         plan_name: planMap.get(o.plan_id) || o.plan_id,
       })),
+      subscriptionOrders: subOrdersRes.results || [],
       gatewayConfigured: Boolean(tp.enabled && tp.baseUrl && tp.brandKey),
     });
   });
@@ -3498,12 +3827,13 @@ export function createHonoApp() {
     if (!plan) {
       return c.json({ error: 'Selected plan was not found.' }, 404);
     }
+
     if (plan.price_bdt <= 0) {
       const now = new Date().toISOString();
       await c.env.DB.prepare(
-        'UPDATE users SET plan_id = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
+        'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
       )
-        .bind(plan.id, null, now, auth.id)
+        .bind(plan.id, plan.name, 'expired', null, now, auth.id)
         .run();
       return c.json({ mode: 'switched_free', plan });
     }
@@ -3666,20 +3996,30 @@ export function createHonoApp() {
       return c.json({ ok: true, alreadyPaid: true });
     }
 
+    const [planRow, userRow] = await Promise.all([
+      c.env.DB.prepare('SELECT * FROM plans WHERE id = ?').bind(order.plan_id).first<Plan>(),
+      c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(auth.id).first<UserDbRow>(),
+    ]);
     const now = new Date().toISOString();
-    const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+    const expiresAt = computeExtendedExpiryIso(userRow?.plan_expires_at, 30);
 
-    await c.env.DB.prepare(
-      'UPDATE payment_orders SET status = ?, gateway_response_note = ?, updated_at = ? WHERE id = ?'
-    )
-      .bind('paid', 'Confirmed via TakaPulse instant verification', now, order.id)
-      .run();
-
-    await c.env.DB.prepare(
-      'UPDATE users SET plan_id = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
-    )
-      .bind(order.plan_id, expiresAt, now, auth.id)
-      .run();
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        'UPDATE payment_orders SET status = ?, gateway_response_note = ?, updated_at = ? WHERE id = ?'
+      ).bind('paid', 'Confirmed via TakaPulse instant verification', now, order.id),
+      c.env.DB.prepare(
+        'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, last_payment_ref = ?, updated_at = ? WHERE id = ?'
+      ).bind(
+        order.plan_id,
+        planRow?.name || order.plan_name || '30-Day Pro Plan',
+        'active',
+        userRow?.plan_started_at || now,
+        expiresAt,
+        order.gateway_payment_id || order.id,
+        now,
+        auth.id
+      ),
+    ]);
 
     const updatedUser = await loadUserWithPlan(c, auth.id);
     return c.json({ ok: true, user: updatedUser });
@@ -3746,7 +4086,11 @@ export function createHonoApp() {
     const now = new Date().toISOString();
     if (payload.status === 'paid' || payload.status === 'completed' || payload.status === 'success') {
       if (order.status !== 'paid') {
-        const expiresAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
+        const [planRow, userRow] = await Promise.all([
+          c.env.DB.prepare('SELECT * FROM plans WHERE id = ?').bind(order.plan_id).first<Plan>(),
+          c.env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(order.user_id).first<UserDbRow>(),
+        ]);
+        const expiresAt = computeExtendedExpiryIso(userRow?.plan_expires_at, 30);
         await runDbBatch(c.env.DB, [
           c.env.DB.prepare(
             'UPDATE payment_orders SET status = ?, gateway_response_note = ?, updated_at = ? WHERE id = ?'
@@ -3759,8 +4103,17 @@ export function createHonoApp() {
             order.id
           ),
           c.env.DB.prepare(
-            'UPDATE users SET plan_id = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
-          ).bind(order.plan_id, expiresAt, now, order.user_id),
+            'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, last_payment_ref = ?, updated_at = ? WHERE id = ?'
+          ).bind(
+            order.plan_id,
+            planRow?.name || order.plan_name || '30-Day Pro Plan',
+            'active',
+            userRow?.plan_started_at || now,
+            expiresAt,
+            payload.transaction_id || order.gateway_payment_id || order.id,
+            now,
+            order.user_id
+          ),
         ]);
       }
     } else if (payload.status === 'failed' || payload.status === 'cancelled') {
@@ -3796,6 +4149,7 @@ export function createHonoApp() {
       ordersRes,
       plansRes,
       usersRes,
+      subOrdersRes,
     ] = await runDbBatch(c.env.DB, [
       c.env.DB.prepare('SELECT COUNT(*) as count FROM users'),
       c.env.DB.prepare('SELECT COUNT(*) as count FROM tg_accounts'),
@@ -3808,8 +4162,9 @@ export function createHonoApp() {
       c.env.DB.prepare('SELECT * FROM payment_orders ORDER BY created_at DESC LIMIT 50'),
       c.env.DB.prepare('SELECT * FROM plans ORDER BY price_bdt ASC'),
       c.env.DB.prepare(
-        'SELECT id, email, display_name, role, plan_id, status, plan_expires_at, created_at FROM users ORDER BY created_at DESC'
+        'SELECT id, email, display_name, role, plan_id, plan_name, plan_status, plan_started_at, last_payment_ref, status, plan_expires_at, created_at FROM users ORDER BY created_at DESC'
       ),
+      c.env.DB.prepare('SELECT * FROM subscription_orders ORDER BY created_at DESC LIMIT 80'),
     ]);
 
     const firstCount = (batchRes?: { results: Record<string, unknown>[] }) =>
@@ -3818,9 +4173,11 @@ export function createHonoApp() {
     const userRows = (usersRes?.results || []) as unknown as UserProfile[];
     const planRows = (plansRes?.results || []) as unknown as Plan[];
     const orderRows = (ordersRes?.results || []) as unknown as PaymentOrder[];
+    const subOrderRows = (subOrdersRes?.results || []) as unknown as SubscriptionOrder[];
     const taskRows = (recentTasksRes?.results || []) as Record<string, unknown>[];
 
     const userEmailMap = new Map(userRows.map((u) => [u.id, u.email]));
+    const userNameMap = new Map(userRows.map((u) => [u.id, u.display_name]));
     const planNameMap = new Map(planRows.map((p) => [p.id, p.name]));
 
     const paidRevenueBdt = orderRows
@@ -3847,12 +4204,198 @@ export function createHonoApp() {
         user_email: userEmailMap.get(o.user_id) || 'unknown',
         plan_name: planNameMap.get(o.plan_id) || o.plan_id,
       })),
-      plans: planRows,
-      users: userRows.map((u) => ({
-        ...u,
-        plan_name: planNameMap.get(u.plan_id) || u.plan_id,
+      subscriptionOrders: subOrderRows.map((so) => ({
+        ...so,
+        user_email: userEmailMap.get(so.user_id) || 'unknown',
+        user_display_name: userNameMap.get(so.user_id) || 'Member',
       })),
+      plans: planRows,
+      users: userRows.map((u) => {
+        const effectivePlanStatus = resolveEffectivePlanStatus(u);
+        return {
+          ...u,
+          plan_name: u.plan_name || planNameMap.get(u.plan_id) || u.plan_id,
+          plan_status: effectivePlanStatus,
+          days_remaining:
+            effectivePlanStatus === 'active' ? computeDaysRemaining(u.plan_expires_at) : 0,
+        };
+      }),
     });
+  });
+
+  app.post('/api/admin/subscriptions/:id/approve', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const id = c.req.param('id');
+    const order = await c.env.DB.prepare('SELECT * FROM subscription_orders WHERE id = ?')
+      .bind(id)
+      .first<SubscriptionOrder>();
+    if (!order) {
+      return c.json({ error: 'Subscription request not found.' }, 404);
+    }
+    if (order.status === 'approved') {
+      return c.json({ ok: true, alreadyApproved: true });
+    }
+
+    const userRow = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
+      .bind(order.user_id)
+      .first<UserDbRow>();
+    if (!userRow) {
+      return c.json({ error: 'User not found.' }, 404);
+    }
+
+    const now = new Date().toISOString();
+    const durationDays = Math.max(1, Number(order.duration_days || 30));
+    const expiresAt = computeExtendedExpiryIso(userRow.plan_expires_at, durationDays);
+    const targetPlanId = order.plan_id || 'plan_pro';
+    const targetPlanName = order.plan_name || '30-Day Pro Plan';
+
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        'UPDATE subscription_orders SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?'
+      ).bind('approved', admin.id, now, order.id),
+      c.env.DB.prepare(
+        'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, last_payment_ref = ?, updated_at = ? WHERE id = ?'
+      ).bind(
+        targetPlanId,
+        targetPlanName,
+        'active',
+        userRow.plan_started_at || now,
+        expiresAt,
+        order.trx_id,
+        now,
+        order.user_id
+      ),
+    ]);
+
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: admin.id,
+      message: `Admin approved +${durationDays} days for user ${userRow.email}`,
+      meta: { orderId: order.id, targetUserId: order.user_id, expiresAt, trxId: order.trx_id },
+    });
+
+    return c.json({ ok: true, expiresAt });
+  });
+
+  app.post('/api/admin/subscriptions/:id/reject', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const id = c.req.param('id');
+    const order = await c.env.DB.prepare('SELECT * FROM subscription_orders WHERE id = ?')
+      .bind(id)
+      .first<SubscriptionOrder>();
+    if (!order) {
+      return c.json({ error: 'Subscription request not found.' }, 404);
+    }
+
+    const userRow = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
+      .bind(order.user_id)
+      .first<UserDbRow>();
+
+    const now = new Date().toISOString();
+    const fallbackStatus: PlanStatus =
+      userRow?.plan_expires_at && Date.parse(userRow.plan_expires_at) > Date.now()
+        ? 'active'
+        : 'expired';
+
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        'UPDATE subscription_orders SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?'
+      ).bind('rejected', admin.id, now, order.id),
+      ...(userRow && userRow.plan_status === 'pending'
+        ? [
+            c.env.DB.prepare('UPDATE users SET plan_status = ?, updated_at = ? WHERE id = ?').bind(
+              fallbackStatus,
+              now,
+              order.user_id
+            ),
+          ]
+        : []),
+    ]);
+
+    return c.json({ ok: true });
+  });
+
+  app.post('/api/admin/users/:id/subscription', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const id = c.req.param('id');
+    const body = await c.req.json().catch(() => null);
+    const parsed = adminUserSubscriptionSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid subscription update action.' }, 400);
+    }
+
+    const userRow = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
+      .bind(id)
+      .first<UserDbRow>();
+    if (!userRow) {
+      return c.json({ error: 'User not found.' }, 404);
+    }
+
+    const now = new Date().toISOString();
+    const nowSqlite = toSqliteUtc();
+    const action = parsed.data.action;
+
+    if (action === 'expire') {
+      const expiredReason = 'Subscription expired by administrator.';
+      await runDbBatch(c.env.DB, [
+        c.env.DB.prepare(
+          'UPDATE users SET plan_status = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
+        ).bind('expired', now, now, id),
+        c.env.DB.prepare(
+          "UPDATE autopost_tasks SET status = 'paused', last_error = ?, updated_at = ? WHERE user_id = ? AND status = 'active'"
+        ).bind(expiredReason, now, id),
+        c.env.DB.prepare(
+          "UPDATE schedules SET status = 'paused', updated_at = ? WHERE user_id = ? AND status = 'active'"
+        ).bind(nowSqlite, id),
+      ]);
+      return c.json({ ok: true, plan_status: 'expired', plan_expires_at: now });
+    }
+
+    const targetPlanId =
+      parsed.data.planId || (userRow.plan_id === 'plan_free' ? 'plan_pro' : userRow.plan_id);
+    const planRow = await c.env.DB.prepare('SELECT * FROM plans WHERE id = ?')
+      .bind(targetPlanId)
+      .first<Plan>();
+    const targetPlanName =
+      parsed.data.planName || planRow?.name || userRow.plan_name || '30-Day Pro Plan';
+
+    const expiresAt =
+      action === 'extend_30d'
+        ? computeExtendedExpiryIso(userRow.plan_expires_at, 30)
+        : userRow.plan_expires_at && Date.parse(userRow.plan_expires_at) > Date.now()
+          ? userRow.plan_expires_at
+          : new Date(Date.now() + THIRTY_DAYS_MS).toISOString();
+
+    await c.env.DB.prepare(
+      'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
+    )
+      .bind(
+        targetPlanId,
+        targetPlanName,
+        'active',
+        userRow.plan_started_at || now,
+        expiresAt,
+        now,
+        id
+      )
+      .run();
+
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: admin.id,
+      message: `Admin updated subscription (${action}) for ${userRow.email}`,
+      meta: { targetUserId: id, planId: targetPlanId, expiresAt },
+    });
+
+    return c.json({ ok: true, plan_status: 'active', plan_expires_at: expiresAt });
   });
 
   app.patch('/api/admin/users/:id', async (c: Context<HonoAppEnv>) => {
@@ -3866,11 +4409,14 @@ export function createHonoApp() {
       return c.json({ error: 'Invalid user update fields.' }, 400);
     }
 
+    const planRow = await c.env.DB.prepare('SELECT * FROM plans WHERE id = ?')
+      .bind(parsed.data.planId)
+      .first<Plan>();
     const now = new Date().toISOString();
     await c.env.DB.prepare(
-      'UPDATE users SET plan_id = ?, role = ?, status = ?, updated_at = ? WHERE id = ?'
+      'UPDATE users SET plan_id = ?, plan_name = ?, role = ?, status = ?, updated_at = ? WHERE id = ?'
     )
-      .bind(parsed.data.planId, parsed.data.role, parsed.data.status, now, id)
+      .bind(parsed.data.planId, planRow?.name || parsed.data.planId, parsed.data.role, parsed.data.status, now, id)
       .run();
 
     return c.json({ ok: true });

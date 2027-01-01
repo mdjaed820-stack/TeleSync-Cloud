@@ -11,6 +11,7 @@ interface StoreTables {
   target_groups: Row[];
   post_logs: Row[];
   payment_orders: Row[];
+  subscription_orders: Row[];
   settings: Row[];
   schedules: Row[];
   system_logs: Row[];
@@ -74,6 +75,7 @@ function createInitialStore(): StoreTables {
     target_groups: [],
     post_logs: [],
     payment_orders: [],
+    subscription_orders: [],
     settings: [
       { key: 'site_url', value: '', updated_at: now },
       { key: 'site_name', value: 'TeleSync Cloud', updated_at: now },
@@ -124,6 +126,9 @@ function getStore(): StoreTables {
     }
     if (!Array.isArray(globalForD1.__telesyncLocalD1Store.group_folders)) {
       globalForD1.__telesyncLocalD1Store.group_folders = [];
+    }
+    if (!Array.isArray(globalForD1.__telesyncLocalD1Store.subscription_orders)) {
+      globalForD1.__telesyncLocalD1Store.subscription_orders = [];
     }
   }
   return globalForD1.__telesyncLocalD1Store;
@@ -240,6 +245,38 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
     const u = store.users.find((x) => x.id === params[0]);
     return u ? [u] : [];
   }
+  if (sql === 'SELECT id, role, plan_status, plan_expires_at FROM users WHERE id = ?') {
+    const u = store.users.find((x) => x.id === params[0]);
+    return u
+      ? [
+          {
+            id: u.id,
+            role: u.role,
+            plan_status: u.plan_status ?? 'expired',
+            plan_expires_at: u.plan_expires_at ?? null,
+          },
+        ]
+      : [];
+  }
+  if (
+    sql ===
+    'SELECT id, email, display_name, role, plan_id, plan_name, plan_status, plan_started_at, last_payment_ref, status, plan_expires_at, created_at FROM users ORDER BY created_at DESC'
+  ) {
+    return sortByDesc(store.users, 'created_at').map((u) => ({
+      id: u.id,
+      email: u.email,
+      display_name: u.display_name,
+      role: u.role,
+      plan_id: u.plan_id,
+      plan_name: u.plan_name ?? 'Free',
+      plan_status: u.plan_status ?? 'expired',
+      plan_started_at: u.plan_started_at ?? null,
+      last_payment_ref: u.last_payment_ref ?? null,
+      status: u.status,
+      plan_expires_at: u.plan_expires_at,
+      created_at: u.created_at,
+    }));
+  }
   if (
     sql ===
     'SELECT id, email, display_name, role, plan_id, status, plan_expires_at, created_at FROM users ORDER BY created_at DESC'
@@ -257,6 +294,44 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
   }
   if (
     sql.startsWith(
+      'INSERT INTO users (id, email, display_name, password_hash, role, plan_id, plan_name, plan_status, plan_started_at, plan_expires_at, status, created_at, updated_at)'
+    )
+  ) {
+    const [
+      id,
+      email,
+      display_name,
+      password_hash,
+      role,
+      plan_id,
+      plan_name,
+      plan_status,
+      plan_started_at,
+      plan_expires_at,
+      status,
+      created_at,
+      updated_at,
+    ] = params;
+    store.users.push({
+      id,
+      email,
+      display_name,
+      password_hash,
+      role,
+      plan_id,
+      plan_name,
+      plan_status,
+      plan_started_at,
+      plan_expires_at,
+      last_payment_ref: null,
+      status,
+      created_at,
+      updated_at,
+    });
+    return [];
+  }
+  if (
+    sql.startsWith(
       'INSERT INTO users (id, email, display_name, password_hash, role, plan_id, status, created_at, updated_at)'
     )
   ) {
@@ -269,11 +344,44 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
       password_hash,
       role,
       plan_id,
-      status,
+      plan_name: role === 'admin' ? 'Agency Scale' : 'Free',
+      plan_status: role === 'admin' ? 'active' : 'expired',
+      plan_started_at: role === 'admin' ? created_at : null,
       plan_expires_at: null,
+      last_payment_ref: null,
+      status,
       created_at,
       updated_at,
     });
+    return [];
+  }
+  if (sql === 'UPDATE users SET plan_status = ?, updated_at = ? WHERE id = ?') {
+    const [plan_status, updated_at, id] = params;
+    const u = store.users.find((x) => x.id === id);
+    if (u) {
+      u.plan_status = plan_status;
+      u.updated_at = updated_at;
+    }
+    return [];
+  }
+  if (sql === 'UPDATE users SET plan_status = ?, last_payment_ref = ?, updated_at = ? WHERE id = ?') {
+    const [plan_status, last_payment_ref, updated_at, id] = params;
+    const u = store.users.find((x) => x.id === id);
+    if (u) {
+      u.plan_status = plan_status;
+      u.last_payment_ref = last_payment_ref;
+      u.updated_at = updated_at;
+    }
+    return [];
+  }
+  if (sql === 'UPDATE users SET plan_status = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?') {
+    const [plan_status, plan_expires_at, updated_at, id] = params;
+    const u = store.users.find((x) => x.id === id);
+    if (u) {
+      u.plan_status = plan_status;
+      u.plan_expires_at = plan_expires_at;
+      u.updated_at = updated_at;
+    }
     return [];
   }
   if (sql === 'UPDATE users SET plan_id = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?') {
@@ -282,6 +390,75 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
     if (u) {
       u.plan_id = plan_id;
       u.plan_expires_at = plan_expires_at;
+      u.updated_at = updated_at;
+    }
+    return [];
+  }
+  if (
+    sql ===
+    'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
+  ) {
+    const [plan_id, plan_name, plan_status, plan_expires_at, updated_at, id] = params;
+    const u = store.users.find((x) => x.id === id);
+    if (u) {
+      u.plan_id = plan_id;
+      u.plan_name = plan_name;
+      u.plan_status = plan_status;
+      u.plan_expires_at = plan_expires_at;
+      u.updated_at = updated_at;
+    }
+    return [];
+  }
+  if (
+    sql ===
+    'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, last_payment_ref = ?, updated_at = ? WHERE id = ?'
+  ) {
+    const [
+      plan_id,
+      plan_name,
+      plan_status,
+      plan_started_at,
+      plan_expires_at,
+      last_payment_ref,
+      updated_at,
+      id,
+    ] = params;
+    const u = store.users.find((x) => x.id === id);
+    if (u) {
+      u.plan_id = plan_id;
+      u.plan_name = plan_name;
+      u.plan_status = plan_status;
+      u.plan_started_at = plan_started_at;
+      u.plan_expires_at = plan_expires_at;
+      u.last_payment_ref = last_payment_ref;
+      u.updated_at = updated_at;
+    }
+    return [];
+  }
+  if (
+    sql ===
+    'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
+  ) {
+    const [plan_id, plan_name, plan_status, plan_started_at, plan_expires_at, updated_at, id] = params;
+    const u = store.users.find((x) => x.id === id);
+    if (u) {
+      u.plan_id = plan_id;
+      u.plan_name = plan_name;
+      u.plan_status = plan_status;
+      u.plan_started_at = plan_started_at;
+      u.plan_expires_at = plan_expires_at;
+      u.updated_at = updated_at;
+    }
+    return [];
+  }
+  if (sql === 'UPDATE users SET plan_id = ?, plan_name = ?, role = ?, status = ?, updated_at = ? WHERE id = ?') {
+    const [plan_id, plan_name, role, status, updated_at, id] = params;
+    const u = store.users.find((x) => x.id === id);
+    if (u) {
+      u.plan_id = plan_id;
+      u.plan_name = plan_name;
+      u.role = role;
+      u.status = status;
       u.updated_at = updated_at;
     }
     return [];
@@ -718,6 +895,20 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
     }
     return [];
   }
+  if (
+    sql ===
+    "UPDATE autopost_tasks SET status = 'paused', last_error = ?, updated_at = ? WHERE user_id = ? AND status = 'active'"
+  ) {
+    const [last_error, updated_at, user_id] = params;
+    for (const t of store.autopost_tasks) {
+      if (t.user_id === user_id && t.status === 'active') {
+        t.status = 'paused';
+        t.last_error = last_error;
+        t.updated_at = updated_at;
+      }
+    }
+    return [];
+  }
   if (sql === 'DELETE FROM autopost_tasks WHERE id = ? AND user_id = ?') {
     const [id, user_id] = params;
     store.autopost_tasks = store.autopost_tasks.filter(
@@ -947,6 +1138,50 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
     return [];
   }
 
+  // --- SUBSCRIPTION ORDERS (30-Day Plan / Support Requests) ---
+  if (sql === 'SELECT * FROM subscription_orders WHERE user_id = ? ORDER BY created_at DESC LIMIT 20') {
+    return sortByDesc(
+      store.subscription_orders.filter((o) => o.user_id === params[0]),
+      'created_at'
+    ).slice(0, 20);
+  }
+  if (sql === 'SELECT * FROM subscription_orders ORDER BY created_at DESC LIMIT 80') {
+    return sortByDesc(store.subscription_orders, 'created_at').slice(0, 80);
+  }
+  if (sql === 'SELECT * FROM subscription_orders WHERE id = ?') {
+    const found = store.subscription_orders.find((x) => x.id === params[0]);
+    return found ? [found] : [];
+  }
+  if (sql.startsWith('INSERT INTO subscription_orders (')) {
+    const [id, user_id, plan_id, plan_name, duration_days, amount, trx_id, note, status, created_at] =
+      params;
+    store.subscription_orders.push({
+      id,
+      user_id,
+      plan_id,
+      plan_name,
+      duration_days: Number(duration_days),
+      amount: Number(amount),
+      trx_id,
+      note,
+      status,
+      reviewed_by: null,
+      reviewed_at: null,
+      created_at,
+    });
+    return [];
+  }
+  if (sql === 'UPDATE subscription_orders SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?') {
+    const [status, reviewed_by, reviewed_at, id] = params;
+    const o = store.subscription_orders.find((x) => x.id === id);
+    if (o) {
+      o.status = status;
+      o.reviewed_by = reviewed_by;
+      o.reviewed_at = reviewed_at;
+    }
+    return [];
+  }
+
   // system_logs
   if (sql.startsWith('INSERT INTO system_logs (')) {
     const [level, category, message, meta_json, user_id, created_at] = params;
@@ -1084,6 +1319,16 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
       s.status = status;
       s.next_run_at = next_run_at;
       s.updated_at = updated_at;
+    }
+    return [];
+  }
+  if (sql === "UPDATE schedules SET status = 'paused', updated_at = ? WHERE user_id = ? AND status = 'active'") {
+    const [updated_at, user_id] = params;
+    for (const s of store.schedules) {
+      if (s.user_id === user_id && s.status === 'active') {
+        s.status = 'paused';
+        s.updated_at = updated_at;
+      }
     }
     return [];
   }
