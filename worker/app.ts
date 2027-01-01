@@ -271,6 +271,16 @@ const userbotSettingsSchema = z.object({
   autopilot: z.boolean().optional().default(false),
 });
 
+const userbotPlanAssignSchema = z.object({
+  email: z.string().trim().email().max(160),
+  plan_name: z.string().trim().min(1).max(80).optional().default('Growth Pro'),
+  days: z.coerce.number().int().min(1).max(3650).optional().default(30),
+});
+
+const userbotRequestActionSchema = z.object({
+  id: z.string().trim().min(2).max(120),
+});
+
 const SESSION_COOKIE_NAME = 'telesync_session';
 const OAUTH_NONCE_COOKIE_NAME = 'oauth_state_nonce';
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
@@ -1275,6 +1285,442 @@ export function createHonoApp() {
 
   app.put('/api/userbot/settings', handleSaveUserbotSettings);
   app.post('/api/userbot/settings', handleSaveUserbotSettings);
+
+  async function requireUserbotAdmin(
+    c: Context<HonoAppEnv>
+  ): Promise<{ actorId: string } | Response> {
+    const authHeader = c.req.header('authorization') || '';
+    const bearerMatch = authHeader.match(/^Bearer\s+(.+)$/i);
+    const xApiKey = (c.req.header('x-api-key') || '').trim();
+    const rawKey = (bearerMatch ? bearerMatch[1].trim() : '') || xApiKey;
+
+    if (rawKey) {
+      // 1. D1-stored Admin Userbot API Key (tsub_live_...)
+      const storedKey = (await getSetting(c, 'userbot_api_key', '')).trim();
+      if (storedKey && timingSafeEqualStrings(rawKey, storedKey)) {
+        const storedOwnerId = (await getSetting(c, 'userbot_api_key_owner_id', '')).trim();
+        return { actorId: storedOwnerId || 'admin_userbot' };
+      }
+
+      // 2. Configured admin instance secrets
+      const adminPass = (c.env.ADMIN_PASSCODE || '').trim();
+      const cronSecret = (c.env.CRON_SECRET || '').trim();
+      if (
+        (adminPass && timingSafeEqualStrings(rawKey, adminPass)) ||
+        (cronSecret && timingSafeEqualStrings(rawKey, cronSecret))
+      ) {
+        return { actorId: 'admin_secret' };
+      }
+
+      // 3. Per-user HMAC key ONLY if user is an active admin
+      if (rawKey.startsWith('tsub.')) {
+        const parts = rawKey.split('.');
+        if (parts.length === 3 && parts[1] && parts[2]) {
+          const userId = parts[1];
+          const providedSig = parts[2];
+          const expectedSig = await hmacSha256Hex(
+            `userbot:${userId}`,
+            resolveSessionSecret(c.env.SESSION_SECRET)
+          );
+          if (timingSafeEqualStrings(providedSig, expectedSig)) {
+            const user = await loadUserWithPlan(c, userId);
+            if (!user || user.status === 'suspended') {
+              return c.json({ error: 'Invalid userbot API key.' }, 401);
+            }
+            if (user.role !== 'admin') {
+              return c.json({ error: 'Administrator Userbot API key required.' }, 403);
+            }
+            return { actorId: user.id };
+          }
+        }
+        return c.json({ error: 'Invalid userbot API key.' }, 401);
+      }
+
+      // 4. Standard Bearer JWT ONLY if user is an active admin
+      const jwtPayload = await verifySessionToken(rawKey, c.env.SESSION_SECRET);
+      if (jwtPayload) {
+        const user = await loadUserWithPlan(c, jwtPayload.sub);
+        if (user && user.status !== 'suspended') {
+          if (user.role !== 'admin') {
+            return c.json({ error: 'Administrator privileges required.' }, 403);
+          }
+          return { actorId: user.id };
+        }
+      }
+
+      return c.json({ error: 'Invalid userbot API key or expired token.' }, 401);
+    }
+
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+    return { actorId: admin.id };
+  }
+
+  async function findSubscriptionOrderByIdOrPrefix(
+    db: HonoAppEnv['Bindings']['DB'],
+    rawId: string
+  ): Promise<{ order: SubscriptionOrder | null; ambiguous?: boolean }> {
+    const cleanId = rawId.trim();
+    const exact = await db
+      .prepare('SELECT * FROM subscription_orders WHERE id = ?')
+      .bind(cleanId)
+      .first<SubscriptionOrder>();
+    if (exact) return { order: exact };
+
+    if (cleanId.length >= 6) {
+      const escaped = cleanId.replace(/[%_\\]/g, '\\$&');
+      const matches = await db
+        .prepare("SELECT * FROM subscription_orders WHERE id LIKE ? ESCAPE '\\' LIMIT 3")
+        .bind(`${escaped}%`)
+        .all<SubscriptionOrder>();
+      const rows = matches.results || [];
+      if (rows.length === 1) return { order: rows[0] };
+      if (rows.length > 1) return { order: null, ambiguous: true };
+    }
+    return { order: null };
+  }
+
+  app.get('/api/userbot/stats', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireUserbotAdmin(c);
+    if (auth instanceof Response) return auth;
+
+    const [usersRes, pendingReqsRes, activeJobsRes, totalJobsRes, accountsRes] = await runDbBatch(
+      c.env.DB,
+      [
+        c.env.DB.prepare('SELECT plan_status, plan_expires_at FROM users'),
+        c.env.DB.prepare(
+          "SELECT COUNT(*) as count FROM subscription_orders WHERE status = 'pending'"
+        ),
+        c.env.DB.prepare("SELECT COUNT(*) as count FROM autopost_tasks WHERE status = 'active'"),
+        c.env.DB.prepare('SELECT COUNT(*) as count FROM autopost_tasks'),
+        c.env.DB.prepare('SELECT COUNT(*) as count FROM tg_accounts'),
+      ]
+    );
+
+    const userRows = (usersRes?.results || []) as Array<{
+      plan_status?: string | null;
+      plan_expires_at?: string | null;
+    }>;
+    const totalUsers = userRows.length;
+    const activePlans = userRows.filter(
+      (u) => resolveEffectivePlanStatus(u) === 'active'
+    ).length;
+    const pendingRequests = Number(pendingReqsRes?.results?.[0]?.count ?? 0);
+    const activeJobs = Number(activeJobsRes?.results?.[0]?.count ?? 0);
+    const totalJobs = Number(totalJobsRes?.results?.[0]?.count ?? 0);
+    const totalAccounts = Number(accountsRes?.results?.[0]?.count ?? 0);
+
+    return c.json({
+      ok: true,
+      total_users: totalUsers,
+      active_plans: activePlans,
+      pending_requests: pendingRequests,
+      active_jobs: activeJobs,
+      total_jobs: totalJobs,
+      total_accounts: totalAccounts,
+      generated_at: new Date().toISOString(),
+    });
+  });
+
+  app.get('/api/userbot/users', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireUserbotAdmin(c);
+    if (auth instanceof Response) return auth;
+
+    const rawLimit = Number(c.req.query('limit') || 25);
+    const limit = Number.isFinite(rawLimit)
+      ? Math.max(1, Math.min(100, Math.trunc(rawLimit)))
+      : 25;
+
+    const [usersRes, plansRes] = await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        'SELECT id, email, display_name, role, plan_id, plan_name, plan_status, plan_expires_at, status, created_at FROM users ORDER BY created_at DESC LIMIT ?'
+      ).bind(limit),
+      c.env.DB.prepare('SELECT id, name FROM plans'),
+    ]);
+
+    const planNameMap = new Map(
+      ((plansRes?.results || []) as Array<{ id: string; name: string }>).map((p) => [p.id, p.name])
+    );
+
+    const users = ((usersRes?.results || []) as unknown as UserProfile[]).map((u) => {
+      const effectiveStatus = resolveEffectivePlanStatus(u);
+      return {
+        id: u.id,
+        email: u.email,
+        display_name: u.display_name,
+        plan_id: u.plan_id,
+        plan_name: u.plan_name || planNameMap.get(u.plan_id) || u.plan_id,
+        plan_status: effectiveStatus,
+        plan_expires_at: u.plan_expires_at || null,
+        days_remaining:
+          effectiveStatus === 'active' ? computeDaysRemaining(u.plan_expires_at) : 0,
+        status: u.status,
+      };
+    });
+
+    return c.json({
+      ok: true,
+      count: users.length,
+      users,
+    });
+  });
+
+  app.post('/api/userbot/plan', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireUserbotAdmin(c);
+    if (auth instanceof Response) return auth;
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = userbotPlanAssignSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: 'Invalid payload. Expected { email, plan_name, days }.' },
+        400
+      );
+    }
+
+    const emailNormalized = parsed.data.email.toLowerCase();
+    const userRow = await c.env.DB.prepare('SELECT * FROM users WHERE LOWER(email) = ?')
+      .bind(emailNormalized)
+      .first<UserDbRow>();
+    if (!userRow) {
+      return c.json({ error: `User not found: ${parsed.data.email}` }, 404);
+    }
+
+    const requestedPlanName = parsed.data.plan_name.trim();
+    const matchedPlan = await c.env.DB.prepare(
+      'SELECT * FROM plans WHERE LOWER(name) = LOWER(?) OR LOWER(slug) = LOWER(?) OR id = ? LIMIT 1'
+    )
+      .bind(requestedPlanName, requestedPlanName, requestedPlanName)
+      .first<Plan>();
+
+    let targetPlanId = matchedPlan?.id || '';
+    if (!targetPlanId) {
+      const proFallback = await c.env.DB.prepare(
+        "SELECT id FROM plans WHERE id = 'plan_pro' OR price_bdt > 0 ORDER BY price_bdt ASC LIMIT 1"
+      ).first<{ id: string }>();
+      targetPlanId = proFallback?.id || (userRow.plan_id === 'plan_free' ? 'plan_pro' : userRow.plan_id);
+    }
+    const targetPlanName = matchedPlan?.name || requestedPlanName;
+    const days = parsed.data.days;
+    const now = new Date().toISOString();
+    const expiresAt = computeExtendedExpiryIso(userRow.plan_expires_at, days);
+    const startedAt =
+      userRow.plan_status === 'active' && userRow.plan_started_at
+        ? userRow.plan_started_at
+        : now;
+
+    await c.env.DB.prepare(
+      'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
+    )
+      .bind(targetPlanId, targetPlanName, 'active', startedAt, expiresAt, now, userRow.id)
+      .run();
+
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: auth.actorId,
+      message: `Userbot assigned ${targetPlanName} (+${days} days) to ${userRow.email}`,
+      meta: { targetUserId: userRow.id, planId: targetPlanId, days, expiresAt },
+    });
+
+    return c.json({
+      ok: true,
+      email: userRow.email,
+      plan_id: targetPlanId,
+      plan_name: targetPlanName,
+      plan_status: 'active',
+      plan_expires_at: expiresAt,
+      days_added: days,
+      days_remaining: computeDaysRemaining(expiresAt),
+    });
+  });
+
+  app.get('/api/userbot/requests', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireUserbotAdmin(c);
+    if (auth instanceof Response) return auth;
+
+    const statusFilter = (c.req.query('status') || 'pending').trim().toLowerCase();
+    const showAll = statusFilter === 'all';
+
+    const ordersQuery = showAll
+      ? c.env.DB.prepare('SELECT * FROM subscription_orders ORDER BY created_at DESC LIMIT 50')
+      : c.env.DB.prepare(
+          "SELECT * FROM subscription_orders WHERE status = 'pending' ORDER BY created_at DESC LIMIT 50"
+        );
+
+    const [ordersRes, usersRes] = await runDbBatch(c.env.DB, [
+      ordersQuery,
+      c.env.DB.prepare('SELECT id, email, display_name FROM users'),
+    ]);
+
+    const userMap = new Map(
+      ((usersRes?.results || []) as Array<{ id: string; email: string; display_name: string }>).map(
+        (u) => [u.id, u]
+      )
+    );
+
+    const requests = ((ordersRes?.results || []) as unknown as SubscriptionOrder[]).map((ord) => {
+      const owner = userMap.get(ord.user_id);
+      return {
+        id: ord.id,
+        email: owner?.email || ord.user_id,
+        display_name: owner?.display_name || 'Member',
+        plan_name: ord.plan_name,
+        trx_id: ord.trx_id,
+        amount: ord.amount,
+        duration_days: Number(ord.duration_days || 30),
+        status: ord.status,
+        note: ord.note || '',
+        created_at: ord.created_at,
+      };
+    });
+
+    return c.json({
+      ok: true,
+      count: requests.length,
+      requests,
+    });
+  });
+
+  app.post('/api/userbot/requests/approve', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireUserbotAdmin(c);
+    if (auth instanceof Response) return auth;
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = userbotRequestActionSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid request id.' }, 400);
+    }
+
+    const found = await findSubscriptionOrderByIdOrPrefix(c.env.DB, parsed.data.id);
+    if (found.ambiguous) {
+      return c.json({ error: 'Request ID prefix matches multiple requests. Provide full ID.' }, 400);
+    }
+    const order = found.order;
+    if (!order) {
+      return c.json({ error: 'Subscription request not found.' }, 404);
+    }
+
+    const userRow = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
+      .bind(order.user_id)
+      .first<UserDbRow>();
+    if (!userRow) {
+      return c.json({ error: 'User for this request was not found.' }, 404);
+    }
+
+    if (order.status === 'approved') {
+      return c.json({
+        ok: true,
+        already_approved: true,
+        id: order.id,
+        email: userRow.email,
+        plan_name: order.plan_name,
+        plan_expires_at: userRow.plan_expires_at,
+      });
+    }
+
+    const now = new Date().toISOString();
+    const durationDays = Math.max(1, Number(order.duration_days || 30));
+    const expiresAt = computeExtendedExpiryIso(userRow.plan_expires_at, durationDays);
+    const targetPlanId = order.plan_id || 'plan_pro';
+    const targetPlanName = order.plan_name || '30-Day Pro Plan';
+
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        'UPDATE subscription_orders SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?'
+      ).bind('approved', auth.actorId, now, order.id),
+      c.env.DB.prepare(
+        'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, last_payment_ref = ?, updated_at = ? WHERE id = ?'
+      ).bind(
+        targetPlanId,
+        targetPlanName,
+        'active',
+        userRow.plan_started_at || now,
+        expiresAt,
+        order.trx_id,
+        now,
+        order.user_id
+      ),
+    ]);
+
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: auth.actorId,
+      message: `Userbot approved +${durationDays} days for ${userRow.email}`,
+      meta: { orderId: order.id, targetUserId: order.user_id, expiresAt, trxId: order.trx_id },
+    });
+
+    return c.json({
+      ok: true,
+      id: order.id,
+      email: userRow.email,
+      plan_name: targetPlanName,
+      duration_days: durationDays,
+      plan_expires_at: expiresAt,
+      days_remaining: computeDaysRemaining(expiresAt),
+    });
+  });
+
+  app.post('/api/userbot/requests/reject', async (c: Context<HonoAppEnv>) => {
+    const auth = await requireUserbotAdmin(c);
+    if (auth instanceof Response) return auth;
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = userbotRequestActionSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid request id.' }, 400);
+    }
+
+    const found = await findSubscriptionOrderByIdOrPrefix(c.env.DB, parsed.data.id);
+    if (found.ambiguous) {
+      return c.json({ error: 'Request ID prefix matches multiple requests. Provide full ID.' }, 400);
+    }
+    const order = found.order;
+    if (!order) {
+      return c.json({ error: 'Subscription request not found.' }, 404);
+    }
+
+    const userRow = await c.env.DB.prepare('SELECT * FROM users WHERE id = ?')
+      .bind(order.user_id)
+      .first<UserDbRow>();
+
+    const now = new Date().toISOString();
+    const fallbackStatus: PlanStatus =
+      userRow?.plan_expires_at && Date.parse(userRow.plan_expires_at) > Date.now()
+        ? 'active'
+        : 'expired';
+
+    await runDbBatch(c.env.DB, [
+      c.env.DB.prepare(
+        'UPDATE subscription_orders SET status = ?, reviewed_by = ?, reviewed_at = ? WHERE id = ?'
+      ).bind('rejected', auth.actorId, now, order.id),
+      ...(userRow && userRow.plan_status === 'pending'
+        ? [
+            c.env.DB.prepare('UPDATE users SET plan_status = ?, updated_at = ? WHERE id = ?').bind(
+              fallbackStatus,
+              now,
+              order.user_id
+            ),
+          ]
+        : []),
+    ]);
+
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: auth.actorId,
+      message: `Userbot rejected subscription request ${order.id}`,
+      meta: { orderId: order.id, targetUserId: order.user_id },
+    });
+
+    return c.json({
+      ok: true,
+      id: order.id,
+      email: userRow?.email || order.user_id,
+      status: 'rejected',
+    });
+  });
 
   // ==================== AUTH ROUTES ====================
 
