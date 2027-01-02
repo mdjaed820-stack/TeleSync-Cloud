@@ -10,6 +10,7 @@ from telethon import TelegramClient, utils
 from telethon.errors import FloodWaitError, SessionPasswordNeededError
 from telethon.sessions import StringSession
 from telethon.tl.functions.messages import GetDialogFiltersRequest
+from telethon.tl.types import MessageMediaWebPage
 
 TG_API_ID = int(os.environ.get("TG_API_ID", "0"))
 TG_API_HASH = os.environ.get("TG_API_HASH", "")
@@ -243,23 +244,68 @@ async def dispatch_post(
     client = TelegramClient(StringSession(session_str), TG_API_ID, TG_API_HASH)
     await client.connect()
     try:
-        target = (
-            int(payload.target_chat_id)
-            if payload.target_chat_id.lstrip("-").isdigit()
-            else payload.target_chat_id
-        )
+        target = _parse_chat_target(payload.target_chat_id)
+        has_media_url = payload.media_type in ("image", "video") and bool((payload.media_url or "").strip())
+        has_text = bool((payload.text or "").strip())
+
         if payload.mode == "forward" and payload.source_ref and payload.source_message_id:
-            source = (
-                int(payload.source_ref)
-                if payload.source_ref.lstrip("-").isdigit()
-                else payload.source_ref
-            )
+            source = _parse_chat_target(payload.source_ref)
             msg = await client.forward_messages(target, payload.source_message_id, source)
-        else:
-            if payload.media_type in ("image", "video") and payload.media_url:
-                msg = await client.send_file(target, payload.media_url, caption=payload.text)
+        elif payload.mode == "copy" and payload.source_ref and payload.source_message_id and not has_text and not has_media_url:
+            source = _parse_chat_target(payload.source_ref)
+            source_msg = await client.get_messages(source, ids=payload.source_message_id)
+            if source_msg is None:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "ok": False,
+                        "error_code": "MESSAGE_NOT_FOUND",
+                        "error": (
+                            f"Source post #{payload.source_message_id} was not found in {payload.source_ref}. "
+                            "Make sure your personal account is a member of the channel and the post ID is valid."
+                        ),
+                    },
+                )
+            msg_text = getattr(source_msg, "message", None) or ""
+            msg_entities = getattr(source_msg, "entities", None) or None
+            msg_media = getattr(source_msg, "media", None)
+            has_attachable_media = msg_media is not None and not isinstance(msg_media, MessageMediaWebPage)
+
+            if has_attachable_media:
+                msg = await client.send_file(
+                    target,
+                    msg_media,
+                    caption=msg_text,
+                    formatting_entities=msg_entities,
+                )
+            elif msg_text:
+                msg = await client.send_message(
+                    target,
+                    msg_text,
+                    formatting_entities=msg_entities,
+                )
             else:
-                msg = await client.send_message(target, payload.text)
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "ok": False,
+                        "error_code": "EMPTY_SOURCE_MESSAGE",
+                        "error": "Source message has no copyable text or media content.",
+                    },
+                )
+        elif has_media_url:
+            msg = await client.send_file(target, payload.media_url, caption=payload.text)
+        elif has_text:
+            msg = await client.send_message(target, payload.text)
+        else:
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "ok": False,
+                    "error_code": "MISSING_MESSAGE_CONTENT",
+                    "error": "No source message ID or message text provided for dispatch.",
+                },
+            )
 
         if isinstance(msg, list):
             msg = msg[0] if msg else None
@@ -430,6 +476,8 @@ async def sync_groups_and_folders(
 
 def _parse_chat_target(chat_id: str):
     cleaned = (chat_id or "").strip()
+    if cleaned.startswith("-100-100") and cleaned[8:].isdigit():
+        cleaned = f"-100{cleaned[8:]}"
     if cleaned.lstrip("-").isdigit():
         return int(cleaned)
     return cleaned

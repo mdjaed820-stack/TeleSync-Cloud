@@ -29,6 +29,10 @@ import {
   formatTime12h,
   getShortTimezoneTag,
 } from '@/lib/spintax';
+import {
+  isPrivateChannelRef,
+  parseTelegramSourceInput,
+} from '@/lib/telegram-source';
 import type {
   AutopostTask,
   DispatchMode,
@@ -72,6 +76,9 @@ const INTERVAL_OPTIONS = [
   { minutes: 1440, label: '24h' },
 ];
 
+const DEFAULT_SAMPLE_TEMPLATE =
+  '{Hi|Hello|Hey} everyone! Check out today’s {latest|fresh|new} update right here.';
+
 export default function TasksSection({
   token,
   user,
@@ -93,9 +100,7 @@ export default function TasksSection({
   const [sourceRef, setSourceRef] = useState('@my_source_channel');
   const [sourceMessageId, setSourceMessageId] = useState('');
   const [mode, setMode] = useState<DispatchMode>('copy');
-  const [messageTemplate, setMessageTemplate] = useState(
-    '{Hi|Hello|Hey} everyone! Check out today’s {latest|fresh|new} update right here.'
-  );
+  const [messageTemplate, setMessageTemplate] = useState(DEFAULT_SAMPLE_TEMPLATE);
   const [mediaType, setMediaType] = useState<MediaType>('none');
   const [mediaUrl, setMediaUrl] = useState('');
   const [buttons, setButtons] = useState<PostButton[]>([]);
@@ -208,9 +213,7 @@ export default function TasksSection({
     setSourceRef('@my_source_channel');
     setSourceMessageId('');
     setMode('copy');
-    setMessageTemplate(
-      '{Hi|Hello|Hey} everyone! Check out today’s {latest|fresh|new} update right here.'
-    );
+    setMessageTemplate(DEFAULT_SAMPLE_TEMPLATE);
     setMediaType('none');
     setMediaUrl('');
     setButtons([]);
@@ -438,6 +441,43 @@ export default function TasksSection({
     setBtnUrl('');
   }
 
+  function handleSourceRefInput(nextVal: string) {
+    const parsed = parseTelegramSourceInput(nextVal, sourceMessageId);
+    if (parsed.parsedFromLink) {
+      setSourceRef(parsed.sourceRef);
+      if (parsed.sourceMessageId) {
+        setSourceMessageId(String(parsed.sourceMessageId));
+      }
+      if (messageTemplate.trim() === DEFAULT_SAMPLE_TEMPLATE) {
+        setMessageTemplate('');
+      }
+      return;
+    }
+    setSourceRef(nextVal);
+  }
+
+  function handleSourceMessageInput(nextVal: string) {
+    const parsed = parseTelegramSourceInput(sourceRef, nextVal);
+    if (parsed.parsedFromLink) {
+      if (parsed.sourceRef) {
+        setSourceRef(parsed.sourceRef);
+      }
+      setSourceMessageId(parsed.sourceMessageId ? String(parsed.sourceMessageId) : nextVal);
+      if (messageTemplate.trim() === DEFAULT_SAMPLE_TEMPLATE) {
+        setMessageTemplate('');
+      }
+      return;
+    }
+    setSourceMessageId(nextVal);
+    if (
+      nextVal.trim() &&
+      /^\d+$/.test(nextVal.trim()) &&
+      messageTemplate.trim() === DEFAULT_SAMPLE_TEMPLATE
+    ) {
+      setMessageTemplate('');
+    }
+  }
+
   async function handleSaveTask(e: React.FormEvent) {
     e.preventDefault();
     setFeedback(null);
@@ -450,6 +490,29 @@ export default function TasksSection({
       return;
     }
 
+    const parsedSource =
+      sourceType === 'saved_messages'
+        ? {
+            sourceRef: 'me',
+            sourceMessageId: parseTelegramSourceInput('me', sourceMessageId).sourceMessageId,
+            parsedFromLink: false,
+            isPrivateChannel: false,
+          }
+        : parseTelegramSourceInput(sourceRef, sourceMessageId);
+
+    if (
+      sourceType !== 'saved_messages' &&
+      !parsedSource.sourceMessageId &&
+      !messageTemplate.trim() &&
+      !(mediaType !== 'none' && mediaUrl.trim())
+    ) {
+      setFeedback({
+        type: 'err',
+        text: 'Provide a valid Message ID or Telegram post link (e.g. https://t.me/c/4398589004/12), or enter custom message text.',
+      });
+      return;
+    }
+
     setSubmitting(true);
     try {
       const payload = {
@@ -457,8 +520,8 @@ export default function TasksSection({
         templateId: templateId || null,
         name,
         sourceType,
-        sourceRef: sourceType === 'saved_messages' ? 'me' : sourceRef,
-        sourceMessageId: sourceMessageId.trim() ? Number(sourceMessageId.trim()) : null,
+        sourceRef: sourceType === 'saved_messages' ? 'me' : parsedSource.sourceRef || sourceRef,
+        sourceMessageId: parsedSource.sourceMessageId,
         mode,
         messageTemplate,
         mediaType,
@@ -1212,8 +1275,8 @@ export default function TasksSection({
                         required={sourceType !== 'saved_messages'}
                         disabled={sourceType === 'saved_messages'}
                         value={sourceType === 'saved_messages' ? 'Saved Messages (me)' : sourceRef}
-                        onChange={(e) => setSourceRef(e.target.value)}
-                        placeholder="@source_channel"
+                        onChange={(e) => handleSourceRefInput(e.target.value)}
+                        placeholder="@source_channel or -1004398589004"
                         className="w-full h-11 px-3 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white disabled:opacity-50"
                       />
                     </div>
@@ -1223,19 +1286,25 @@ export default function TasksSection({
                         htmlFor="task-msg-id"
                         className="block text-xs font-semibold text-zinc-300"
                       >
-                        Message ID (opt)
+                        Message ID / Post Link
                       </label>
                       <input
                         id="task-msg-id"
-                        type="number"
-                        min={1}
+                        type="text"
                         value={sourceMessageId}
-                        onChange={(e) => setSourceMessageId(e.target.value)}
-                        placeholder="142"
+                        onChange={(e) => handleSourceMessageInput(e.target.value)}
+                        placeholder="12 or https://t.me/c/4398589004/12"
                         className="w-full h-11 px-3 text-sm font-mono bg-[#0b0c12] border border-white/10 rounded-xl text-white"
                       />
                     </div>
                   </div>
+
+                  {sourceType !== 'saved_messages' &&
+                    (isPrivateChannelRef(sourceRef) || sourceRef.trim().startsWith('-100')) && (
+                      <p className="text-[11px] leading-relaxed text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-xl px-3 py-2">
+                        Make sure your connected Bot (as Admin) or Personal Account has access to this private channel, and provide the exact Message ID / Post Link.
+                      </p>
+                    )}
 
                   {/* Delivery Mode & Posting Interval */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1456,9 +1525,12 @@ export default function TasksSection({
                         rows={3}
                         value={messageTemplate}
                         onChange={(e) => setMessageTemplate(e.target.value)}
-                        placeholder="{Hi|Hello|Hey} team! Check out today's {latest|fresh} update."
+                        placeholder="Optional custom caption/text (leave empty to copy or forward the exact source post)"
                         className="w-full p-3 text-sm font-mono bg-[#0b0c12] border border-white/10 text-white rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500"
                       />
+                      <p className="text-[11px] text-zinc-500">
+                        Leave empty to copy or forward the exact source post (text &amp; media) from the Message ID above.
+                      </p>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">

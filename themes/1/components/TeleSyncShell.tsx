@@ -325,6 +325,11 @@ export default function TeleSyncShell({
   }
 
   function handleSelectNav(id: NavSectionId) {
+    if (id === 'admin' && user?.role !== 'admin') {
+      setActiveNav('overview');
+      setMobileDrawerOpen(false);
+      return;
+    }
     setActiveNav(id);
     setMobileDrawerOpen(false);
   }
@@ -404,7 +409,12 @@ export default function TeleSyncShell({
     );
   }
 
-  const currentMeta = SECTION_META[activeNav];
+  const isAdmin = user.role === 'admin';
+  const visibleNavItems = isAdmin
+    ? NAV_ITEMS
+    : NAV_ITEMS.filter((item) => item.id !== 'admin');
+  const effectiveNav: NavSectionId = activeNav === 'admin' && !isAdmin ? 'overview' : activeNav;
+  const currentMeta = SECTION_META[effectiveNav];
 
   return (
     <div className="min-h-screen bg-[#09090b] flex text-zinc-100 relative overflow-x-clip">
@@ -458,9 +468,9 @@ export default function TeleSyncShell({
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Workspace navigation">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
-            const isActive = activeNav === item.id;
+            const isActive = effectiveNav === item.id;
             return (
               <button
                 key={item.id}
@@ -563,9 +573,9 @@ export default function TeleSyncShell({
               </div>
 
               <nav className="flex-1 p-3 space-y-1 overflow-y-auto" aria-label="Mobile navigation">
-                {NAV_ITEMS.map((item) => {
+                {visibleNavItems.map((item) => {
                   const Icon = item.icon;
-                  const isActive = activeNav === item.id;
+                  const isActive = effectiveNav === item.id;
                   return (
                     <button
                       key={item.id}
@@ -697,12 +707,12 @@ export default function TeleSyncShell({
             <ObsidianSkeleton rows={4} />
           ) : (
             <motion.div
-              key={activeNav}
+              key={effectiveNav}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
             >
-              {activeNav === 'overview' && (
+              {effectiveNav === 'overview' && (
                 <OverviewSection
                   token={activeTokenStr}
                   user={user}
@@ -723,7 +733,7 @@ export default function TeleSyncShell({
                 />
               )}
 
-              {activeNav === 'accounts' && (
+              {effectiveNav === 'accounts' && (
                 <AccountsSection
                   token={activeTokenStr}
                   user={user}
@@ -736,7 +746,7 @@ export default function TeleSyncShell({
                 />
               )}
 
-              {activeNav === 'inbox' && (
+              {effectiveNav === 'inbox' && (
                 <LiveInboxSection
                   token={activeTokenStr}
                   accounts={accounts}
@@ -745,7 +755,7 @@ export default function TeleSyncShell({
                 />
               )}
 
-              {activeNav === 'tasks' && (
+              {effectiveNav === 'tasks' && (
                 <TasksSection
                   token={activeTokenStr}
                   user={user}
@@ -761,7 +771,7 @@ export default function TeleSyncShell({
                 />
               )}
 
-              {activeNav === 'templates' && (
+              {effectiveNav === 'templates' && (
                 <TemplatesSection
                   token={activeTokenStr}
                   templates={templates}
@@ -771,7 +781,7 @@ export default function TeleSyncShell({
                 />
               )}
 
-              {activeNav === 'logs' && (
+              {effectiveNav === 'logs' && (
                 <LogsSection
                   logs={logs}
                   refreshing={refreshing}
@@ -779,7 +789,7 @@ export default function TeleSyncShell({
                 />
               )}
 
-              {activeNav === 'billing' && (
+              {effectiveNav === 'billing' && (
                 <BillingSection
                   token={activeTokenStr}
                   user={user}
@@ -792,7 +802,7 @@ export default function TeleSyncShell({
                 />
               )}
 
-              {activeNav === 'admin' && (
+              {effectiveNav === 'admin' && isAdmin && (
                 <AdminSection
                   token={activeTokenStr}
                   user={user}
@@ -828,6 +838,7 @@ export default function TeleSyncShell({
         tasks={tasks}
         templates={templates}
         accounts={accounts}
+        isAdmin={isAdmin}
         onNavigate={handleSelectNav}
         onNewTask={() => {
           setActiveNav('tasks');

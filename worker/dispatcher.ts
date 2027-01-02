@@ -14,6 +14,11 @@ import {
   sanitizeHttpUrl,
   validateExternalServiceUrl,
 } from '../lib/spintax';
+import {
+  normalizeTelegramChatId,
+  parseTelegramSourceInput,
+  toTelegramChatIdValue,
+} from '../lib/telegram-source';
 import type {
   AccountType,
   BridgeHealthPublic,
@@ -339,8 +344,16 @@ function buildHumanErrorTip(errorCode: string | null, errorMessage: string | nul
   if (errorCode === 'FLOOD_WAIT' || errorCode === 'FLOOD_WAIT_429' || msg.includes('slow mode')) {
     return 'This group has Slow Mode active. Try increasing the task interval or anti-ban delay.';
   }
+  if (
+    msg.includes('bot must be added as admin') ||
+    msg.includes('message to copy not found') ||
+    msg.includes('message to forward not found') ||
+    msg.includes('message_id_invalid')
+  ) {
+    return 'Bot must be added as Admin in the private source channel, and a valid post ID must be provided.';
+  }
   if (msg.includes('chat not found') || msg.includes('peer')) {
-    return 'Double-check the group @username or numeric chat ID and confirm membership.';
+    return 'Double-check the group @username or numeric chat ID and confirm Bot/Account membership.';
   }
   if (msg.includes('right') || msg.includes('muted') || msg.includes('forbidden') || msg.includes('banned')) {
     return 'Posting permission is restricted in this group. Verify you can send messages there.';
@@ -365,6 +378,10 @@ async function callTelegramBotApi(
   const baseUrl = `https://api.telegram.org/bot${encodeURIComponent(botToken)}`;
   const mediaType = task.media_type || 'none';
   const mediaUrl = sanitizeHttpUrl(task.media_url || '');
+  const parsedSource = parseTelegramSourceInput(task.source_ref, task.source_message_id);
+  const fromChatParam = toTelegramChatIdValue(parsedSource.sourceRef);
+  const targetChatParam = toTelegramChatIdValue(targetChatId);
+  const sourceMsgId = parsedSource.sourceMessageId;
   const replyMarkup =
     buttons.length > 0
       ? {
@@ -372,25 +389,28 @@ async function callTelegramBotApi(
         }
       : undefined;
 
-  let endpoint = 'sendMessage';
-  let body: Record<string, unknown> = {
-    chat_id: targetChatId,
-    text: renderedText || `Scheduled update from ${task.source_ref}`,
-    disable_web_page_preview: false,
-    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
-  };
+  let endpoint = '';
+  let body: Record<string, unknown> = {};
 
-  if (task.mode === 'forward' && task.source_message_id) {
+  if (task.mode === 'forward' && sourceMsgId) {
     endpoint = 'forwardMessage';
     body = {
-      chat_id: targetChatId,
-      from_chat_id: task.source_ref,
-      message_id: task.source_message_id,
+      chat_id: targetChatParam,
+      from_chat_id: fromChatParam,
+      message_id: sourceMsgId,
+    };
+  } else if (task.mode === 'copy' && sourceMsgId && !renderedText.trim() && !(mediaType !== 'none' && mediaUrl)) {
+    endpoint = 'copyMessage';
+    body = {
+      chat_id: targetChatParam,
+      from_chat_id: fromChatParam,
+      message_id: sourceMsgId,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     };
   } else if (mediaType === 'image' && mediaUrl) {
     endpoint = 'sendPhoto';
     body = {
-      chat_id: targetChatId,
+      chat_id: targetChatParam,
       photo: mediaUrl,
       caption: renderedText || undefined,
       ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
@@ -398,17 +418,27 @@ async function callTelegramBotApi(
   } else if (mediaType === 'video' && mediaUrl) {
     endpoint = 'sendVideo';
     body = {
-      chat_id: targetChatId,
+      chat_id: targetChatParam,
       video: mediaUrl,
       caption: renderedText || undefined,
       ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
     };
-  } else if (task.mode === 'copy' && task.source_message_id && !task.message_template.trim()) {
-    endpoint = 'copyMessage';
+  } else if (renderedText.trim()) {
+    endpoint = 'sendMessage';
     body = {
-      chat_id: targetChatId,
-      from_chat_id: task.source_ref,
-      message_id: task.source_message_id,
+      chat_id: targetChatParam,
+      text: renderedText,
+      disable_web_page_preview: false,
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    };
+  } else {
+    return {
+      ok: false,
+      status: 'failed',
+      messageId: null,
+      errorCode: 'MISSING_SOURCE_MESSAGE_ID',
+      errorMessage:
+        'Bot must be added as Admin in the private source channel, and a valid post ID must be provided.',
     };
   }
 
@@ -465,12 +495,28 @@ async function callTelegramBotApi(
       };
     }
 
+    const rawCode = String(data.error_code ?? res.status);
+    const rawDesc = data.description || 'Telegram Bot API rejected the request';
+    const lowerDesc = rawDesc.toLowerCase();
+    const isSourceCopyError =
+      (endpoint === 'copyMessage' || endpoint === 'forwardMessage') &&
+      (lowerDesc.includes('chat not found') ||
+        lowerDesc.includes('message to copy not found') ||
+        lowerDesc.includes('message to forward not found') ||
+        lowerDesc.includes('message_id_invalid') ||
+        lowerDesc.includes('chat_admin_required') ||
+        lowerDesc.includes('not a member'));
+
+    const formattedError = isSourceCopyError
+      ? `Bot must be added as Admin in the private source channel, and a valid post ID must be provided. (Telegram ${rawCode}: ${rawDesc})`
+      : `Telegram ${rawCode}: ${rawDesc}`;
+
     return {
       ok: false,
       status: 'failed',
       messageId: null,
-      errorCode: String(data.error_code ?? res.status),
-      errorMessage: data.description || 'Telegram Bot API rejected the request',
+      errorCode: rawCode,
+      errorMessage: formattedError,
     };
   } catch (err) {
     return {
@@ -918,13 +964,29 @@ export async function dispatchSingleTask(
     lastError = credentialDecryptError;
   }
 
+  const parsedTaskSource = parseTelegramSourceInput(task.source_ref, task.source_message_id);
+  const normalizedTask: TaskDbRow = {
+    ...task,
+    source_ref: parsedTaskSource.sourceRef || normalizeTelegramChatId(task.source_ref),
+    source_message_id: parsedTaskSource.sourceMessageId,
+  };
+
   for (const group of groups) {
     const startMs = Date.now();
     const delaySec = computeAntiBanDelaySec(task.anti_ban_min_sec, task.anti_ban_max_sec);
-    const baseText =
-      task.message_template.trim() ||
-      `[${task.mode === 'forward' ? 'Forwarded' : 'Copied'} from ${task.source_ref}]`;
-    const rendered = task.spintax_enabled === 1 ? expandSpintax(baseText) : baseText;
+    const baseText = task.message_template.trim();
+    const rendered = baseText
+      ? task.spintax_enabled === 1
+        ? expandSpintax(baseText)
+        : baseText
+      : '';
+    const hasSourcePost = Boolean(
+      normalizedTask.source_message_id && normalizedTask.source_ref
+    );
+    const hasCustomMedia = Boolean(
+      (task.media_type === 'image' || task.media_type === 'video') &&
+        sanitizeHttpUrl(task.media_url || '')
+    );
 
     const transport: TransportType =
       account.account_type === 'bot' ? 'bot_api' : 'mtproto_bridge';
@@ -935,7 +997,12 @@ export async function dispatchSingleTask(
     let errorMessage: string | null = null;
     let retryAfterSec: number | undefined;
 
-    if (account.account_type === 'bot') {
+    if (!rendered && !hasSourcePost && !hasCustomMedia) {
+      status = 'failed';
+      errorCode = 'MISSING_SOURCE_MESSAGE_ID';
+      errorMessage =
+        'No source post Message ID or message text is configured. Provide a valid Message ID or Telegram post link (e.g. https://t.me/c/4398589004/12).';
+    } else if (account.account_type === 'bot') {
       if (!decryptedBotToken) {
         status = 'failed';
         errorCode = credentialDecryptError ? 'CREDENTIAL_DECRYPT_ERROR' : 'CREDENTIAL_ERROR';
@@ -943,7 +1010,7 @@ export async function dispatchSingleTask(
       } else {
         const res = await callTelegramBotApi(
           decryptedBotToken,
-          task,
+          normalizedTask,
           group.chat_id,
           rendered,
           buttons
@@ -967,8 +1034,8 @@ export async function dispatchSingleTask(
         api_hash: decryptedApiHash,
         session_string: decryptedSession,
         source_type: task.source_type,
-        source_ref: task.source_ref,
-        source_message_id: task.source_message_id,
+        source_ref: normalizedTask.source_ref,
+        source_message_id: normalizedTask.source_message_id,
         target_chat_id: group.chat_id,
         mode: task.mode,
         text: rendered,
@@ -987,6 +1054,11 @@ export async function dispatchSingleTask(
     const durationMs = Math.max(12, Date.now() - startMs);
     const logId = generateId('log');
     const logCreatedAt = new Date().toISOString();
+    const logPreview = rendered
+      ? rendered.slice(0, 280)
+      : hasSourcePost
+        ? `${task.mode === 'forward' ? 'Forward' : 'Copy'} post #${normalizedTask.source_message_id} (${normalizedTask.source_ref})`.slice(0, 280)
+        : (errorMessage || 'Dispatch missing source message').slice(0, 280);
 
     await env.DB.prepare(
       `INSERT INTO post_logs (
@@ -1005,7 +1077,7 @@ export async function dispatchSingleTask(
         task.mode,
         transport,
         status,
-        rendered.slice(0, 280),
+        logPreview,
         delaySec,
         messageId,
         errorCode,
@@ -1027,6 +1099,21 @@ export async function dispatchSingleTask(
     } else {
       failed += 1;
       lastError = errorMessage || errorCode || 'Dispatch error';
+      await logToDb(env.DB, {
+        level: status === 'flood_wait' ? 'warn' : 'error',
+        category: 'dispatch',
+        userId: task.user_id,
+        message: `Task "${task.name}" failed for ${group.title || group.chat_id}: ${lastError}`,
+        meta: {
+          taskId: task.id,
+          targetChatId: group.chat_id,
+          sourceRef: normalizedTask.source_ref,
+          sourceMessageId: normalizedTask.source_message_id,
+          transport,
+          errorCode,
+          errorMessage,
+        },
+      });
       const nextConsecutive = Number(group.consecutive_failures ?? 0) + 1;
       const shouldAutoPause = nextConsecutive >= 3 && status !== 'flood_wait';
       const nextHealth: GroupHealthStatus =

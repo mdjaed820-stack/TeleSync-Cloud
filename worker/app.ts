@@ -18,6 +18,8 @@ import {
   verifySessionToken,
 } from '../lib/crypto';
 import { logToDb } from '../lib/logger';
+import { computePlanAssignmentState } from '../lib/admin-users';
+import { parseTelegramSourceInput } from '../lib/telegram-source';
 import {
   computeCronSlot,
   computeNextRunAt,
@@ -167,8 +169,11 @@ const createTaskSchema = z.object({
   templateId: z.string().trim().max(80).nullable().optional(),
   name: z.string().trim().min(2).max(100),
   sourceType: z.enum(['channel', 'bot', 'saved_messages']),
-  sourceRef: z.string().trim().min(1).max(120),
-  sourceMessageId: z.number().int().positive().nullable().optional(),
+  sourceRef: z.string().trim().min(1).max(200),
+  sourceMessageId: z
+    .union([z.number().int().positive(), z.string().trim().max(200)])
+    .nullable()
+    .optional(),
   mode: z.enum(['forward', 'copy']),
   messageTemplate: z.string().max(3500).default(''),
   mediaType: z.enum(['none', 'image', 'video']).default('none'),
@@ -221,6 +226,11 @@ const adminUpdateUserSchema = z.object({
   planId: z.string().trim().min(2).max(64),
   role: z.enum(['user', 'admin']),
   status: z.enum(['active', 'suspended']),
+});
+
+const adminBulkPlanSchema = z.object({
+  userIds: z.array(z.string().trim().min(2).max(80)).min(1).max(200),
+  planId: z.string().trim().min(2).max(64),
 });
 
 const adminUpdatePlanSchema = z.object({
@@ -3878,6 +3888,28 @@ export function createHonoApp() {
       return c.json({ error: 'Maximum anti-ban delay must be greater than or equal to minimum delay.' }, 400);
     }
 
+    const parsedSource =
+      data.sourceType === 'saved_messages'
+        ? { sourceRef: 'me', sourceMessageId: parseTelegramSourceInput('me', data.sourceMessageId).sourceMessageId, parsedFromLink: false, isPrivateChannel: false }
+        : parseTelegramSourceInput(data.sourceRef, data.sourceMessageId);
+    const normalizedSourceRef = parsedSource.sourceRef || data.sourceRef.trim();
+    const normalizedSourceMessageId = parsedSource.sourceMessageId;
+
+    if (
+      data.sourceType !== 'saved_messages' &&
+      !normalizedSourceMessageId &&
+      !data.messageTemplate.trim() &&
+      !(data.mediaType !== 'none' && sanitizeHttpUrl(data.mediaUrl))
+    ) {
+      return c.json(
+        {
+          error:
+            'Provide a valid Message ID / Telegram post link (e.g. https://t.me/c/4398589004/12) or enter custom message text.',
+        },
+        400
+      );
+    }
+
     const account = await c.env.DB.prepare('SELECT * FROM tg_accounts WHERE id = ? AND user_id = ?')
       .bind(data.accountId, auth.id)
       .first<Record<string, unknown>>();
@@ -3955,8 +3987,8 @@ export function createHonoApp() {
         data.templateId ?? null,
         data.name,
         data.sourceType,
-        data.sourceRef,
-        data.sourceMessageId ?? null,
+        normalizedSourceRef,
+        normalizedSourceMessageId,
         data.mode,
         data.messageTemplate,
         data.mediaType,
@@ -4038,6 +4070,29 @@ export function createHonoApp() {
     if (data.antiBanMaxSec < data.antiBanMinSec) {
       return c.json({ error: 'Maximum anti-ban delay must be >= minimum delay.' }, 400);
     }
+
+    const parsedSource =
+      data.sourceType === 'saved_messages'
+        ? { sourceRef: 'me', sourceMessageId: parseTelegramSourceInput('me', data.sourceMessageId).sourceMessageId, parsedFromLink: false, isPrivateChannel: false }
+        : parseTelegramSourceInput(data.sourceRef, data.sourceMessageId);
+    const normalizedSourceRef = parsedSource.sourceRef || data.sourceRef.trim();
+    const normalizedSourceMessageId = parsedSource.sourceMessageId;
+
+    if (
+      data.sourceType !== 'saved_messages' &&
+      !normalizedSourceMessageId &&
+      !data.messageTemplate.trim() &&
+      !(data.mediaType !== 'none' && sanitizeHttpUrl(data.mediaUrl))
+    ) {
+      return c.json(
+        {
+          error:
+            'Provide a valid Message ID / Telegram post link (e.g. https://t.me/c/4398589004/12) or enter custom message text.',
+        },
+        400
+      );
+    }
+
     if (auth.plan && data.groups.length > auth.plan.max_groups_per_task) {
       return c.json(
         { error: `Maximum ${auth.plan.max_groups_per_task} target groups allowed on your plan.` },
@@ -4079,8 +4134,8 @@ export function createHonoApp() {
         data.templateId ?? null,
         data.name,
         data.sourceType,
-        data.sourceRef,
-        data.sourceMessageId ?? null,
+        normalizedSourceRef,
+        normalizedSourceMessageId,
         data.mode,
         data.messageTemplate,
         data.mediaType,
@@ -5187,6 +5242,87 @@ export function createHonoApp() {
     return c.json({ ok: true, plan_status: 'active', plan_expires_at: expiresAt });
   });
 
+  app.post('/api/admin/users/bulk-plan', async (c: Context<HonoAppEnv>) => {
+    const admin = await requireAdmin(c);
+    if (admin instanceof Response) return admin;
+
+    const body = await c.req.json().catch(() => null);
+    const parsed = adminBulkPlanSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: 'Select at least one user and a valid plan.' }, 400);
+    }
+
+    const uniqueUserIds = Array.from(new Set(parsed.data.userIds.map((id) => id.trim()).filter(Boolean)));
+    if (uniqueUserIds.length === 0) {
+      return c.json({ error: 'Select at least one valid user.' }, 400);
+    }
+
+    const planRow = await c.env.DB.prepare('SELECT * FROM plans WHERE id = ?')
+      .bind(parsed.data.planId)
+      .first<Plan>();
+    if (!planRow) {
+      return c.json({ error: 'Selected plan not found.' }, 404);
+    }
+
+    const placeholders = uniqueUserIds.map(() => '?').join(', ');
+    const matchedUsersRes = await c.env.DB.prepare(
+      `SELECT * FROM users WHERE id IN (${placeholders})`
+    )
+      .bind(...uniqueUserIds)
+      .all<UserDbRow>();
+    const targetUsers = matchedUsersRes.results || [];
+    if (targetUsers.length === 0) {
+      return c.json({ error: 'No matching users found for bulk assignment.' }, 404);
+    }
+
+    const isPaidPlan = planRow.price_bdt > 0 || planRow.id !== 'plan_free';
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+
+    const statements = targetUsers.map((existingUser) => {
+      const assigned = computePlanAssignmentState({
+        existingPlanStatus: existingUser.plan_status,
+        existingStartedAt: existingUser.plan_started_at,
+        existingExpiresAt: existingUser.plan_expires_at,
+        isPaidPlan,
+        nowMs,
+      });
+      return c.env.DB.prepare(
+        'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, updated_at = ? WHERE id = ?'
+      ).bind(
+        planRow.id,
+        planRow.name,
+        assigned.planStatus,
+        assigned.planStartedAt,
+        assigned.planExpiresAt,
+        now,
+        existingUser.id
+      );
+    });
+
+    await runDbBatch(c.env.DB, statements);
+
+    await logToDb(c.env.DB, {
+      level: 'info',
+      category: 'admin',
+      userId: admin.id,
+      message: `Admin bulk-assigned ${planRow.name} to ${targetUsers.length} user(s)`,
+      meta: {
+        planId: planRow.id,
+        planName: planRow.name,
+        affected: targetUsers.length,
+        userIds: targetUsers.map((u) => u.id),
+      },
+    });
+
+    return c.json({
+      ok: true,
+      affected: targetUsers.length,
+      planId: planRow.id,
+      planName: planRow.name,
+    });
+  });
+
   app.patch('/api/admin/users/:id', async (c: Context<HonoAppEnv>) => {
     const admin = await requireAdmin(c);
     if (admin instanceof Response) return admin;
@@ -5213,24 +5349,15 @@ export function createHonoApp() {
       planRow ? planRow.price_bdt > 0 : parsed.data.planId !== 'plan_free'
     );
 
-    const now = new Date().toISOString();
-    let nextPlanStatus: PlanStatus = existingUser.plan_status || 'expired';
-    let nextStartedAt = existingUser.plan_started_at || null;
-    let nextExpiresAt = existingUser.plan_expires_at || null;
-
-    if (isPaidPlan) {
-      const hasFutureExpiry = Boolean(
-        existingUser.plan_expires_at && Date.parse(existingUser.plan_expires_at) > Date.now()
-      );
-      const isAlreadyActive = existingUser.plan_status === 'active' && hasFutureExpiry;
-      nextPlanStatus = 'active';
-      nextStartedAt = isAlreadyActive && existingUser.plan_started_at
-        ? existingUser.plan_started_at
-        : now;
-      nextExpiresAt = isAlreadyActive && existingUser.plan_expires_at
-        ? existingUser.plan_expires_at
-        : new Date(Date.now() + THIRTY_DAYS_MS).toISOString();
-    }
+    const nowMs = Date.now();
+    const now = new Date(nowMs).toISOString();
+    const assigned = computePlanAssignmentState({
+      existingPlanStatus: existingUser.plan_status,
+      existingStartedAt: existingUser.plan_started_at,
+      existingExpiresAt: existingUser.plan_expires_at,
+      isPaidPlan,
+      nowMs,
+    });
 
     await c.env.DB.prepare(
       'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, role = ?, status = ?, updated_at = ? WHERE id = ?'
@@ -5238,9 +5365,9 @@ export function createHonoApp() {
       .bind(
         parsed.data.planId,
         targetPlanName,
-        nextPlanStatus,
-        nextStartedAt,
-        nextExpiresAt,
+        assigned.planStatus,
+        assigned.planStartedAt,
+        assigned.planExpiresAt,
         parsed.data.role,
         parsed.data.status,
         now,
@@ -5254,15 +5381,15 @@ export function createHonoApp() {
         category: 'admin',
         userId: admin.id,
         message: `Admin assigned ${targetPlanName} with active 30-day cycle to ${existingUser.email}`,
-        meta: { targetUserId: id, planId: parsed.data.planId, expiresAt: nextExpiresAt },
+        meta: { targetUserId: id, planId: parsed.data.planId, expiresAt: assigned.planExpiresAt },
       });
     }
 
     return c.json({
       ok: true,
-      plan_status: nextPlanStatus,
-      plan_started_at: nextStartedAt,
-      plan_expires_at: nextExpiresAt,
+      plan_status: assigned.planStatus,
+      plan_started_at: assigned.planStartedAt,
+      plan_expires_at: assigned.planExpiresAt,
     });
   });
 

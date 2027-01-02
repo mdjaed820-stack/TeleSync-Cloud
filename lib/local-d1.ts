@@ -245,6 +245,10 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
     const u = store.users.find((x) => x.id === params[0]);
     return u ? [u] : [];
   }
+  if (sql.startsWith('SELECT * FROM users WHERE id IN (')) {
+    const idSet = new Set(params.map((p) => String(p)));
+    return store.users.filter((u) => idSet.has(String(u.id)));
+  }
   if (sql === 'SELECT id, role, plan_status, plan_expires_at FROM users WHERE id = ?') {
     const u = store.users.find((x) => x.id === params[0]);
     return u
@@ -447,6 +451,34 @@ function executeLocalQuery(sqlRaw: string, params: unknown[]): Row[] {
       u.plan_status = plan_status;
       u.plan_started_at = plan_started_at;
       u.plan_expires_at = plan_expires_at;
+      u.updated_at = updated_at;
+    }
+    return [];
+  }
+  if (
+    sql ===
+    'UPDATE users SET plan_id = ?, plan_name = ?, plan_status = ?, plan_started_at = ?, plan_expires_at = ?, role = ?, status = ?, updated_at = ? WHERE id = ?'
+  ) {
+    const [
+      plan_id,
+      plan_name,
+      plan_status,
+      plan_started_at,
+      plan_expires_at,
+      role,
+      status,
+      updated_at,
+      id,
+    ] = params;
+    const u = store.users.find((x) => x.id === id);
+    if (u) {
+      u.plan_id = plan_id;
+      u.plan_name = plan_name;
+      u.plan_status = plan_status;
+      u.plan_started_at = plan_started_at;
+      u.plan_expires_at = plan_expires_at;
+      u.role = role;
+      u.status = status;
       u.updated_at = updated_at;
     }
     return [];

@@ -317,6 +317,7 @@ interface QuickCommandBarProps {
   tasks: AutopostTask[];
   templates: PostTemplate[];
   accounts: TgAccountPublic[];
+  isAdmin?: boolean;
   onNavigate: (id: CommandNavTarget) => void;
   onNewTask: () => void;
   onCopySummary: () => void;
@@ -328,6 +329,7 @@ export function QuickCommandBar({
   tasks,
   templates,
   accounts,
+  isAdmin = false,
   onNavigate,
   onNewTask,
   onCopySummary,
@@ -465,17 +467,21 @@ export function QuickCommandBar({
           handleClose();
         },
       },
-      {
-        id: 'nav-admin',
-        group: 'Navigation',
-        label: 'Admin Panel',
-        meta: 'Settings & health',
-        icon: ShieldCheck,
-        run: () => {
-          onNavigate('admin');
-          handleClose();
-        },
-      },
+      ...(isAdmin
+        ? [
+            {
+              id: 'nav-admin',
+              group: 'Navigation',
+              label: 'Admin Panel',
+              meta: 'Settings & health',
+              icon: ShieldCheck,
+              run: () => {
+                onNavigate('admin');
+                handleClose();
+              },
+            },
+          ]
+        : []),
     ];
 
     for (const task of tasks.slice(0, 6)) {
@@ -513,7 +519,7 @@ export function QuickCommandBar({
         item.meta.toLowerCase().includes(q) ||
         item.group.toLowerCase().includes(q)
     );
-  }, [query, tasks, templates, accounts.length, onNavigate, onNewTask, onCopySummary, handleClose]);
+  }, [query, tasks, templates, accounts.length, isAdmin, onNavigate, onNewTask, onCopySummary, handleClose]);
 
   return (
     <AnimatePresence>

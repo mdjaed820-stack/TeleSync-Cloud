@@ -32,6 +32,11 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '@/lib/api-client';
 import AdminSystemLogsTab from './AdminSystemLogsTab';
+import {
+  sanitizeSelectedUserIds,
+  toggleSelectAllUsers,
+  toggleUserSelection,
+} from '@/lib/admin-users';
 import { formatIntervalLabel } from '@/lib/spintax';
 import type {
   AdminUpdateStatus,
@@ -160,6 +165,9 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
   const [savingPlanId, setSavingPlanId] = useState<string | null>(null);
   const [processingSubOrderId, setProcessingSubOrderId] = useState<string | null>(null);
   const [updatingSubUserId, setUpdatingSubUserId] = useState<string | null>(null);
+  const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
+  const [bulkPlanId, setBulkPlanId] = useState('');
+  const [bulkAssigningPlan, setBulkAssigningPlan] = useState(false);
   const [userbotApiKey, setUserbotApiKey] = useState('');
   const [userbotKeyUpdatedAt, setUserbotKeyUpdatedAt] = useState<string | null>(null);
   const [showUserbotKey, setShowUserbotKey] = useState(false);
@@ -336,6 +344,40 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
         type: 'err',
         text: err instanceof Error ? err.message : 'Unable to update user.',
       });
+    }
+  }
+
+  async function handleBulkAssignPlan(targetIds: string[], planId: string) {
+    if (targetIds.length === 0 || !planId || bulkAssigningPlan) return;
+    setBulkAssigningPlan(true);
+    setFeedback(null);
+    try {
+      const res = await apiRequest<{
+        ok: boolean;
+        affected: number;
+        planId: string;
+        planName: string;
+      }>('/api/admin/users/bulk-plan', token, {
+        method: 'POST',
+        body: JSON.stringify({
+          userIds: targetIds,
+          planId,
+        }),
+      });
+      setSelectedUserIds([]);
+      setFeedback({
+        type: 'ok',
+        text: `Assigned ${res.planName} to ${res.affected} selected user${res.affected === 1 ? '' : 's'}.`,
+      });
+      await loadAdmin();
+      await onRefreshParent();
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Unable to assign plan to selected users.',
+      });
+    } finally {
+      setBulkAssigningPlan(false);
     }
   }
 
@@ -1051,25 +1093,260 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
             </div>
           )}
 
-          {tab === 'users' && (
-            <ScrollReveal>
-              <ObsidianCard accent="indigo" className="overflow-hidden">
-                {/* Desktop Table */}
-                <div className="hidden md:block overflow-x-auto">
-                  <table className="w-full text-left border-collapse text-xs">
-                    <thead>
-                      <tr className="bg-white/[0.03] border-b border-white/10 text-[11px] font-semibold text-zinc-400">
-                        <th className="py-3.5 px-4">User</th>
-                        <th className="py-3.5 px-4">Plan &amp; 30-Day Subscription</th>
-                        <th className="py-3.5 px-4">Role</th>
-                        <th className="py-3.5 px-4">Account</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#1A1D29]">
+          {tab === 'users' && (() => {
+            const visibleUserIds = data.users.map((u) => u.id);
+            const validSelectedUserIds = sanitizeSelectedUserIds(selectedUserIds, visibleUserIds);
+            const allUsersSelected =
+              visibleUserIds.length > 0 && validSelectedUserIds.length === visibleUserIds.length;
+            const defaultBulkPlanId =
+              data.plans.find((p) => p.price_bdt > 0)?.id || data.plans[0]?.id || '';
+            const effectiveBulkPlanId =
+              bulkPlanId && data.plans.some((p) => p.id === bulkPlanId)
+                ? bulkPlanId
+                : defaultBulkPlanId;
+
+            return (
+              <ScrollReveal>
+                <div className="space-y-3">
+                  {/* Bulk Selection & Plan Assignment Toolbar */}
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-[#0f111a] border border-white/10 px-4 py-3">
+                    <div className="flex flex-wrap items-center gap-3">
+                      <label className="inline-flex items-center gap-2.5 text-xs font-medium text-zinc-200 cursor-pointer select-none">
+                        <input
+                          type="checkbox"
+                          checked={allUsersSelected}
+                          onChange={() =>
+                            setSelectedUserIds((prev) => toggleSelectAllUsers(prev, visibleUserIds))
+                          }
+                          aria-label="Select all users"
+                          className="h-4 w-4 rounded border-white/20 bg-[#0b0c12] accent-cyan-400 cursor-pointer"
+                        />
+                        <span>
+                          {validSelectedUserIds.length > 0
+                            ? `${validSelectedUserIds.length} of ${data.users.length} selected`
+                            : `Select all users (${data.users.length})`}
+                        </span>
+                      </label>
+
+                      {validSelectedUserIds.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setSelectedUserIds([])}
+                          className="px-2.5 py-1 rounded-lg border border-white/10 bg-[#0b0c12] hover:bg-white/5 text-[11px] font-semibold text-zinc-400 hover:text-white transition-colors"
+                        >
+                          Clear
+                        </button>
+                      )}
+                    </div>
+
+                    {validSelectedUserIds.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <select
+                          aria-label="Bulk assign plan"
+                          value={effectiveBulkPlanId}
+                          onChange={(e) => setBulkPlanId(e.target.value)}
+                          disabled={bulkAssigningPlan}
+                          className="h-9 px-3 bg-[#0b0c12] border border-white/15 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-cyan-500/50"
+                        >
+                          {data.plans.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} {p.price_bdt > 0 ? `(৳${p.price_bdt})` : '(Free)'}
+                            </option>
+                          ))}
+                        </select>
+
+                        <button
+                          type="button"
+                          disabled={bulkAssigningPlan || !effectiveBulkPlanId}
+                          onClick={() =>
+                            handleBulkAssignPlan(validSelectedUserIds, effectiveBulkPlanId)
+                          }
+                          className="h-9 px-3.5 rounded-lg bg-gradient-to-r from-cyan-600 to-indigo-600 hover:from-cyan-500 hover:to-indigo-500 disabled:opacity-50 text-xs font-semibold text-white inline-flex items-center gap-1.5 whitespace-nowrap active:scale-[0.98] transition-transform"
+                        >
+                          {bulkAssigningPlan ? (
+                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                          ) : (
+                            <Check className="w-3.5 h-3.5" />
+                          )}
+                          {bulkAssigningPlan
+                            ? 'Assigning...'
+                            : `Assign Plan (${validSelectedUserIds.length})`}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  <ObsidianCard accent="indigo" className="overflow-hidden">
+                    {/* Desktop Table */}
+                    <div className="hidden md:block overflow-x-auto">
+                      <table className="w-full text-left border-collapse text-xs">
+                        <thead>
+                          <tr className="bg-white/[0.03] border-b border-white/10 text-[11px] font-semibold text-zinc-400">
+                            <th className="py-3.5 pl-4 pr-2 w-10">
+                              <input
+                                type="checkbox"
+                                checked={allUsersSelected}
+                                onChange={() =>
+                                  setSelectedUserIds((prev) =>
+                                    toggleSelectAllUsers(prev, visibleUserIds)
+                                  )
+                                }
+                                aria-label="Select all users in table"
+                                className="h-4 w-4 rounded border-white/20 bg-[#0b0c12] accent-cyan-400 cursor-pointer"
+                              />
+                            </th>
+                            <th className="py-3.5 px-4">User</th>
+                            <th className="py-3.5 px-4">Plan &amp; 30-Day Subscription</th>
+                            <th className="py-3.5 px-4">Role</th>
+                            <th className="py-3.5 px-4">Account</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#1A1D29]">
+                          {data.users.map((u) => {
+                            const subStatus = u.plan_status || 'expired';
+                            const daysLeft = u.days_remaining ?? 0;
+                            const isUpdatingSub = updatingSubUserId === u.id;
+                            const isSelected = validSelectedUserIds.includes(u.id);
+                            const expiryText = u.plan_expires_at
+                              ? new Date(u.plan_expires_at).toLocaleDateString(undefined, {
+                                  year: 'numeric',
+                                  month: 'short',
+                                  day: 'numeric',
+                                })
+                              : 'No expiry';
+                            return (
+                              <tr
+                                key={u.id}
+                                className={`transition-colors ${
+                                  isSelected
+                                    ? 'bg-cyan-500/[0.06] hover:bg-cyan-500/[0.09]'
+                                    : 'hover:bg-white/[0.02]'
+                                }`}
+                              >
+                                <td className="py-3.5 pl-4 pr-2 align-top">
+                                  <input
+                                    type="checkbox"
+                                    checked={isSelected}
+                                    onChange={() =>
+                                      setSelectedUserIds((prev) => toggleUserSelection(prev, u.id))
+                                    }
+                                    aria-label={`Select ${u.email}`}
+                                    className="mt-1 h-4 w-4 rounded border-white/20 bg-[#0b0c12] accent-cyan-400 cursor-pointer"
+                                  />
+                                </td>
+                                <td className="py-3.5 px-4 align-top">
+                                  <p className="font-semibold text-white">{u.display_name}</p>
+                                  <p className="text-zinc-400 font-mono text-[11px]">{u.email}</p>
+                                </td>
+                                <td className="py-3.5 px-4 align-top">
+                                  <div className="space-y-2">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <select
+                                        aria-label={`Plan for ${u.email}`}
+                                        value={u.plan_id}
+                                        onChange={(e) =>
+                                          handleUpdateUser(u, { planId: e.target.value })
+                                        }
+                                        className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                                      >
+                                        {data.plans.map((p) => (
+                                          <option key={p.id} value={p.id}>
+                                            {p.name}
+                                          </option>
+                                        ))}
+                                      </select>
+                                      <span
+                                        className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
+                                          subStatus === 'active'
+                                            ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                            : subStatus === 'pending'
+                                              ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
+                                              : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                                        }`}
+                                      >
+                                        {subStatus}
+                                      </span>
+                                      <span className="font-mono text-[11px] text-zinc-200 tabular-nums">
+                                        {daysLeft} days left
+                                      </span>
+                                      <span className="text-[11px] text-zinc-500">
+                                        · {subStatus === 'active' ? `Expires ${expiryText}` : expiryText}
+                                      </span>
+                                    </div>
+                                    <div className="flex flex-wrap items-center gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={isUpdatingSub}
+                                        onClick={() => handleUserSubscriptionAction(u, 'extend_30d')}
+                                        className="px-2.5 py-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 text-[11px] font-semibold text-cyan-300 whitespace-nowrap"
+                                      >
+                                        +30 Days
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isUpdatingSub}
+                                        onClick={() => handleUserSubscriptionAction(u, 'activate')}
+                                        className="px-2.5 py-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-[11px] font-semibold text-emerald-300 whitespace-nowrap"
+                                      >
+                                        Activate
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isUpdatingSub}
+                                        onClick={() => handleUserSubscriptionAction(u, 'expire')}
+                                        className="px-2.5 py-1 rounded-md border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-[11px] font-semibold text-rose-300 whitespace-nowrap"
+                                      >
+                                        Expire
+                                      </button>
+                                    </div>
+                                  </div>
+                                </td>
+                                <td className="py-3.5 px-4 align-top">
+                                  <select
+                                    aria-label={`Role for ${u.email}`}
+                                    value={u.role}
+                                    onChange={(e) =>
+                                      handleUpdateUser(u, {
+                                        role: e.target.value as 'user' | 'admin',
+                                      })
+                                    }
+                                    className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                                  >
+                                    <option value="user">User</option>
+                                    <option value="admin">Admin</option>
+                                  </select>
+                                </td>
+                                <td className="py-3.5 px-4 align-top">
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      handleUpdateUser(u, {
+                                        status: u.status === 'active' ? 'suspended' : 'active',
+                                      })
+                                    }
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors active:scale-[0.98] ${
+                                      u.status === 'active'
+                                        ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                        : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                                    }`}
+                                  >
+                                    {u.status === 'active' ? 'Active' : 'Suspended'}
+                                  </button>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Mobile Card View */}
+                    <div className="md:hidden divide-y divide-[#1A1D29]">
                       {data.users.map((u) => {
                         const subStatus = u.plan_status || 'expired';
                         const daysLeft = u.days_remaining ?? 0;
                         const isUpdatingSub = updatingSubUserId === u.id;
+                        const isSelected = validSelectedUserIds.includes(u.id);
                         const expiryText = u.plan_expires_at
                           ? new Date(u.plan_expires_at).toLocaleDateString(undefined, {
                               year: 'numeric',
@@ -1078,26 +1355,92 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                             })
                           : 'No expiry';
                         return (
-                          <tr key={u.id} className="hover:bg-white/[0.02] transition-colors">
-                            <td className="py-3.5 px-4 align-top">
-                              <p className="font-semibold text-white">{u.display_name}</p>
-                              <p className="text-zinc-400 font-mono text-[11px]">{u.email}</p>
-                            </td>
-                            <td className="py-3.5 px-4 align-top">
-                              <div className="space-y-2">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <select
-                                    aria-label={`Plan for ${u.email}`}
-                                    value={u.plan_id}
-                                    onChange={(e) => handleUpdateUser(u, { planId: e.target.value })}
-                                    className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                                  >
-                                    {data.plans.map((p) => (
-                                      <option key={p.id} value={p.id}>
-                                        {p.name}
-                                      </option>
-                                    ))}
-                                  </select>
+                          <div
+                            key={u.id}
+                            className={`p-4 space-y-3 text-xs transition-colors ${
+                              isSelected ? 'bg-cyan-500/[0.06]' : ''
+                            }`}
+                          >
+                            <div className="flex items-start justify-between gap-2">
+                              <div className="flex items-start gap-2.5 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={isSelected}
+                                  onChange={() =>
+                                    setSelectedUserIds((prev) => toggleUserSelection(prev, u.id))
+                                  }
+                                  aria-label={`Select mobile ${u.email}`}
+                                  className="mt-0.5 h-4 w-4 rounded border-white/20 bg-[#0b0c12] accent-cyan-400 cursor-pointer shrink-0"
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-semibold text-white truncate">
+                                    {u.display_name}
+                                  </p>
+                                  <p className="text-zinc-400 font-mono text-[11px] truncate">
+                                    {u.email}
+                                  </p>
+                                </div>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handleUpdateUser(u, {
+                                    status: u.status === 'active' ? 'suspended' : 'active',
+                                  })
+                                }
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 ${
+                                  u.status === 'active'
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
+                                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
+                                }`}
+                              >
+                                {u.status === 'active' ? 'Active' : 'Suspended'}
+                              </button>
+                            </div>
+
+                            <div className="grid grid-cols-2 gap-2">
+                              <label className="space-y-1">
+                                <span className="block text-[10px] font-semibold text-zinc-400">
+                                  Plan
+                                </span>
+                                <select
+                                  aria-label={`Mobile Plan for ${u.email}`}
+                                  value={u.plan_id}
+                                  onChange={(e) =>
+                                    handleUpdateUser(u, { planId: e.target.value })
+                                  }
+                                  className="w-full h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                                >
+                                  {data.plans.map((p) => (
+                                    <option key={p.id} value={p.id}>
+                                      {p.name}
+                                    </option>
+                                  ))}
+                                </select>
+                              </label>
+                              <label className="space-y-1">
+                                <span className="block text-[10px] font-semibold text-zinc-400">
+                                  Role
+                                </span>
+                                <select
+                                  aria-label={`Mobile Role for ${u.email}`}
+                                  value={u.role}
+                                  onChange={(e) =>
+                                    handleUpdateUser(u, {
+                                      role: e.target.value as 'user' | 'admin',
+                                    })
+                                  }
+                                  className="w-full h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
+                                >
+                                  <option value="user">User</option>
+                                  <option value="admin">Admin</option>
+                                </select>
+                              </label>
+                            </div>
+
+                            <div className="p-3 rounded-xl bg-[#0b0c12] border border-white/10 space-y-2">
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="flex items-center gap-2">
                                   <span
                                     className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
                                       subStatus === 'active'
@@ -1112,204 +1455,47 @@ export default function AdminSection({ token, user, onRefreshParent }: AdminSect
                                   <span className="font-mono text-[11px] text-zinc-200 tabular-nums">
                                     {daysLeft} days left
                                   </span>
-                                  <span className="text-[11px] text-zinc-500">
-                                    · {subStatus === 'active' ? `Expires ${expiryText}` : expiryText}
-                                  </span>
                                 </div>
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    disabled={isUpdatingSub}
-                                    onClick={() => handleUserSubscriptionAction(u, 'extend_30d')}
-                                    className="px-2.5 py-1 rounded-md border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 text-[11px] font-semibold text-cyan-300 whitespace-nowrap"
-                                  >
-                                    +30 Days
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isUpdatingSub}
-                                    onClick={() => handleUserSubscriptionAction(u, 'activate')}
-                                    className="px-2.5 py-1 rounded-md border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-[11px] font-semibold text-emerald-300 whitespace-nowrap"
-                                  >
-                                    Activate
-                                  </button>
-                                  <button
-                                    type="button"
-                                    disabled={isUpdatingSub}
-                                    onClick={() => handleUserSubscriptionAction(u, 'expire')}
-                                    className="px-2.5 py-1 rounded-md border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-[11px] font-semibold text-rose-300 whitespace-nowrap"
-                                  >
-                                    Expire
-                                  </button>
-                                </div>
+                                <span className="text-[11px] text-zinc-500">
+                                  {subStatus === 'active' ? `Expires ${expiryText}` : expiryText}
+                                </span>
                               </div>
-                            </td>
-                            <td className="py-3.5 px-4 align-top">
-                              <select
-                                aria-label={`Role for ${u.email}`}
-                                value={u.role}
-                                onChange={(e) =>
-                                  handleUpdateUser(u, { role: e.target.value as 'user' | 'admin' })
-                                }
-                                className="h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                              >
-                                <option value="user">User</option>
-                                <option value="admin">Admin</option>
-                              </select>
-                            </td>
-                            <td className="py-3.5 px-4 align-top">
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleUpdateUser(u, {
-                                    status: u.status === 'active' ? 'suspended' : 'active',
-                                  })
-                                }
-                                className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition-colors active:scale-[0.98] ${
-                                  u.status === 'active'
-                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                                    : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                                }`}
-                              >
-                                {u.status === 'active' ? 'Active' : 'Suspended'}
-                              </button>
-                            </td>
-                          </tr>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={isUpdatingSub}
+                                  onClick={() => handleUserSubscriptionAction(u, 'extend_30d')}
+                                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 text-[11px] font-semibold text-cyan-300 whitespace-nowrap"
+                                >
+                                  +30 Days
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isUpdatingSub}
+                                  onClick={() => handleUserSubscriptionAction(u, 'activate')}
+                                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-[11px] font-semibold text-emerald-300 whitespace-nowrap"
+                                >
+                                  Activate
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={isUpdatingSub}
+                                  onClick={() => handleUserSubscriptionAction(u, 'expire')}
+                                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-[11px] font-semibold text-rose-300 whitespace-nowrap"
+                                >
+                                  Expire
+                                </button>
+                              </div>
+                            </div>
+                          </div>
                         );
                       })}
-                    </tbody>
-                  </table>
+                    </div>
+                  </ObsidianCard>
                 </div>
-
-                {/* Mobile Card View */}
-                <div className="md:hidden divide-y divide-[#1A1D29]">
-                  {data.users.map((u) => {
-                    const subStatus = u.plan_status || 'expired';
-                    const daysLeft = u.days_remaining ?? 0;
-                    const isUpdatingSub = updatingSubUserId === u.id;
-                    const expiryText = u.plan_expires_at
-                      ? new Date(u.plan_expires_at).toLocaleDateString(undefined, {
-                          year: 'numeric',
-                          month: 'short',
-                          day: 'numeric',
-                        })
-                      : 'No expiry';
-                    return (
-                      <div key={u.id} className="p-4 space-y-3 text-xs">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <p className="font-semibold text-white truncate">{u.display_name}</p>
-                            <p className="text-zinc-400 font-mono text-[11px] truncate">{u.email}</p>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              handleUpdateUser(u, {
-                                status: u.status === 'active' ? 'suspended' : 'active',
-                              })
-                            }
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 ${
-                              u.status === 'active'
-                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                                : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                            }`}
-                          >
-                            {u.status === 'active' ? 'Active' : 'Suspended'}
-                          </button>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <label className="space-y-1">
-                            <span className="block text-[10px] font-semibold text-zinc-400">
-                              Plan
-                            </span>
-                            <select
-                              aria-label={`Mobile Plan for ${u.email}`}
-                              value={u.plan_id}
-                              onChange={(e) => handleUpdateUser(u, { planId: e.target.value })}
-                              className="w-full h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                            >
-                              {data.plans.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                          <label className="space-y-1">
-                            <span className="block text-[10px] font-semibold text-zinc-400">
-                              Role
-                            </span>
-                            <select
-                              aria-label={`Mobile Role for ${u.email}`}
-                              value={u.role}
-                              onChange={(e) =>
-                                handleUpdateUser(u, { role: e.target.value as 'user' | 'admin' })
-                              }
-                              className="w-full h-9 px-2.5 bg-[#0b0c12] border border-white/10 rounded-lg text-xs text-zinc-100 focus:outline-none focus:ring-2 focus:ring-indigo-500/50"
-                            >
-                              <option value="user">User</option>
-                              <option value="admin">Admin</option>
-                            </select>
-                          </label>
-                        </div>
-
-                        <div className="p-3 rounded-xl bg-[#0b0c12] border border-white/10 space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={`inline-flex items-center rounded-full border px-2 py-0.5 text-[10px] font-semibold capitalize ${
-                                  subStatus === 'active'
-                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                                    : subStatus === 'pending'
-                                      ? 'border-amber-500/30 bg-amber-500/10 text-amber-300'
-                                      : 'border-rose-500/30 bg-rose-500/10 text-rose-300'
-                                }`}
-                              >
-                                {subStatus}
-                              </span>
-                              <span className="font-mono text-[11px] text-zinc-200 tabular-nums">
-                                {daysLeft} days left
-                              </span>
-                            </div>
-                            <span className="text-[11px] text-zinc-500">
-                              {subStatus === 'active' ? `Expires ${expiryText}` : expiryText}
-                            </span>
-                          </div>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={isUpdatingSub}
-                              onClick={() => handleUserSubscriptionAction(u, 'extend_30d')}
-                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 disabled:opacity-50 text-[11px] font-semibold text-cyan-300 whitespace-nowrap"
-                            >
-                              +30 Days
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isUpdatingSub}
-                              onClick={() => handleUserSubscriptionAction(u, 'activate')}
-                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-emerald-500/30 bg-emerald-500/10 hover:bg-emerald-500/20 disabled:opacity-50 text-[11px] font-semibold text-emerald-300 whitespace-nowrap"
-                            >
-                              Activate
-                            </button>
-                            <button
-                              type="button"
-                              disabled={isUpdatingSub}
-                              onClick={() => handleUserSubscriptionAction(u, 'expire')}
-                              className="flex-1 px-2.5 py-1.5 rounded-lg border border-rose-500/30 bg-rose-500/10 hover:bg-rose-500/20 disabled:opacity-50 text-[11px] font-semibold text-rose-300 whitespace-nowrap"
-                            >
-                              Expire
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </ObsidianCard>
-            </ScrollReveal>
-          )}
+              </ScrollReveal>
+            );
+          })()}
 
           {tab === 'subscriptions' && (
             <div className="space-y-6">
